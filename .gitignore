@@ -96,3 +96,13 @@ app.*.map.json
 
 # remove all my-release-key.jks files in any folder
 **/my-release-key.jks
+
+# Local Android signing credentials
+/.signing/
+*.jks
+*.keystore
+key.properties
+
+# Release files are kept outside the repository
+*.apk
+*.aab
