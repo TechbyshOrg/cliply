@@ -1,69 +1,44 @@
 import 'dart:async';
 
+import 'package:cliply/data/draft_store.dart';
 import 'package:cliply/logic/clip_query.dart';
 import 'package:flutter/material.dart';
 import 'package:hive/hive.dart';
 
-/// Unsaved editor content, kept so it survives the system closing the app.
-class ClipDraft {
-  const ClipDraft({
-    required this.title,
-    required this.content,
-    required this.type,
-    required this.isPinned,
-    required this.isFavorite,
-    this.clipKey,
-  });
-
-  final String title;
-  final String content;
-  final String type;
-  final bool isPinned;
-  final bool isFavorite;
-
-  /// Storage key of the clip being edited, or null for a new clip.
-  final int? clipKey;
-
-  Map<String, Object?> toMap() => {
-    'title': title,
-    'content': content,
-    'type': type,
-    'pinned': isPinned,
-    'favorite': isFavorite,
-    'key': clipKey,
-  };
-
-  static ClipDraft? fromMap(Object? value) {
-    if (value is! Map) return null;
-    final content = value['content'];
-    if (content is! String) return null;
-    final (title, type, key) = (value['title'], value['type'], value['key']);
-    return ClipDraft(
-      title: title is String ? title : '',
-      content: content,
-      type: type is String ? type : 'note',
-      isPinned: value['pinned'] == true,
-      isFavorite: value['favorite'] == true,
-      clipKey: key is int ? key : null,
-    );
-  }
-}
-
 /// Display preferences and the unsaved draft. Losing these is an annoyance, not
 /// data loss, so failures fall back to defaults instead of blocking the app.
 class AppPrefs extends ChangeNotifier {
-  AppPrefs(this._box);
+  AppPrefs(this._box, {DraftStore? drafts})
+    : _drafts = drafts ?? DraftStore.memory();
 
   static const String boxName = 'settingsBox';
 
   final Box<dynamic>? _box;
+  final DraftStore _drafts;
   final Map<String, Object?> _session = {};
 
-  static Future<AppPrefs> open({String? path}) async {
+  static Future<AppPrefs> open(String directory) async {
+    final drafts = DraftStore.inDirectory(directory);
     try {
-      return AppPrefs(await Hive.openBox<dynamic>(boxName, path: path));
+      final box = await Hive.openBox<dynamic>(boxName, path: directory);
+      await _moveDraftOut(box, drafts);
+      return AppPrefs(box, drafts: drafts);
     } catch (_) {
-      return AppPrefs(null);
+      return AppPrefs(null, drafts: drafts);
+    }
+  }
+
+  /// Early 1.3.0 previews kept the draft among the preferences, which Android
+  /// backs up. It is only removed from there once it is stored in its new place.
+  static Future<void> _moveDraftOut(Box<dynamic> box, DraftStore drafts) async {
+    if (!box.containsKey('draft')) return;
+    final old = ClipDraft.fromMap(box.get('draft'));
+    if (old != null && drafts.draft == null && !drafts.save(old)) return;
+    try {
+      await box.delete('draft');
+      await box.compact(); // Deleting alone leaves the text in the file.
+    } catch (_) {
+      // Tried again at the next launch.
     }
   }
 
@@ -99,19 +74,6 @@ class AppPrefs extends ChangeNotifier {
   bool get isGrid => _read('grid') == true;
   Future<bool> setGrid(bool grid) => _write('grid', grid);
 
-  ClipDraft? get draft => ClipDraft.fromMap(_box?.get('draft'));
-
-  Future<void> saveDraft(ClipDraft? draft) async {
-    final box = _box;
-    if (box == null) return;
-    try {
-      if (draft != null) {
-        await box.put('draft', draft.toMap());
-      } else if (box.containsKey('draft')) {
-        await box.delete('draft');
-      }
-    } catch (_) {
-      // Best effort: the content is still in the open editor.
-    }
-  }
+  ClipDraft? get draft => _drafts.draft;
+  void saveDraft(ClipDraft? draft) => _drafts.save(draft);
 }
