@@ -14,6 +14,10 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+// Internal review build that installs next to the Play Store app and never shares its
+// data: flutter build apk --release -P cliplyPreview=true
+val isPreview = providers.gradleProperty("cliplyPreview").orNull == "true"
+
 android {
     namespace = "com.techbysh.cliply"
     compileSdk = flutter.compileSdkVersion
@@ -35,6 +39,13 @@ android {
 
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "Cliply"
+
+        if (isPreview) {
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+            manifestPlaceholders["appLabel"] = "Cliply Preview"
+        }
     }
 
     signingConfigs {
@@ -61,7 +72,9 @@ android {
                 "proguard-rules.pro"
             )
 
-            if (keystorePropertiesFile.exists()) {
+            if (isPreview) {
+                signingConfig = signingConfigs.getByName("debug")
+            } else if (keystorePropertiesFile.exists()) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
