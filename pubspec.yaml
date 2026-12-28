@@ -2,8 +2,8 @@ name: cliply
 description: "Save text, links and code once, then reuse them in a tap."
 publish_to: 'none'
 
-# <version name>+<Android version code>. Play Console rejects a code it has seen
-# before: 6 is provisional until it has been checked there.
+# <version name>+<Android version code>. Google Play rejects a code it
+# has seen before, so raise it for every upload. 6 was published as 1.3.0.
 version: 1.3.0+6
 
 environment:

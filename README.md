@@ -1,7 +1,41 @@
-# Cliply
+<p align="center">
+  <img src="branding/Cliply-Rounded.svg" width="96" alt="Cliply icon">
+</p>
 
-A small, offline Android app for saving text you use often and copying it back
-with one tap. No accounts, ads, analytics or permissions.
+<h1 align="center">Cliply</h1>
+
+<p align="center">Save text, links and code once, then reuse them in a tap.</p>
+
+<p align="center">
+  <a href="https://play.google.com/store/apps/details?id=com.techbysh.cliply"><strong>Get Cliply on Google Play</strong></a>
+</p>
+
+Cliply is an offline Android app for the text you use again and again: replies,
+addresses, links, code and messages with blanks to fill in. You choose what to
+save. It never records your clipboard in the background.
+
+The current version is **1.3.0**, for Android 7.0 and later. See the
+[changelog](CHANGELOG.md) for what's new.
+
+## Features
+
+- **Quick reuse:** copy a clip with one tap, share it, or open a saved link.
+- **Smart Templates:** write `{{name}}` or any other field in a clip, then fill in
+  the blanks and check the live preview before you copy or share.
+- **Save from anywhere:** type, paste, or share text to Cliply from another app.
+- **Organization:** text, link, code and template types, pins, favorites, search,
+  filters, sorting, and list or grid view.
+- **Code kept intact:** tabs, spaces and line breaks stay as you wrote them.
+- **Backup:** export clips to a file and import them again. The file is not
+  encrypted.
+- **Light and dark themes**, with support for large text, landscape and tablets.
+
+## Privacy
+
+Cliply has no accounts, ads or analytics, and doesn't use the internet or ask for
+any permissions. Clips are stored on the device, and Android's own backup can
+include them if it is turned on. Cliply is not a password manager. Read the
+[privacy policy](https://www.techbysh.com/cliply/privacy_policy.html).
 
 ## Development
 
