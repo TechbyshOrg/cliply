@@ -1,6 +1,7 @@
 package com.techbysh.cliply
 
 import android.app.Activity
+import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
@@ -10,6 +11,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.view.View
+import android.view.WindowInsetsController
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -84,12 +87,53 @@ class MainActivity : FlutterActivity() {
             }
             "systemConfirmsCopy" ->
                 result.success(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+            "applyAppearance" -> {
+                applyAppearance(
+                    call.argument<String>("mode").orEmpty(),
+                    call.argument<Boolean>("dark") == true,
+                    call.argument<Number>("background")?.toInt() ?: 0,
+                )
+                result.success(null)
+            }
             "appVersion" -> {
                 val info = packageManager.getPackageInfo(packageName, 0)
                 @Suppress("DEPRECATION")
                 result.success("${info.versionName} (${info.versionCode})")
             }
             else -> result.notImplemented()
+        }
+    }
+
+    /**
+     * Matches the navigation bar to the theme on screen, and tells Android 12 and later which
+     * theme the user chose so that the next launch screen uses it too.
+     */
+    private fun applyAppearance(mode: String, dark: Boolean, background: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(UiModeManager::class.java)?.setApplicationNightMode(
+                when (mode) {
+                    "light" -> UiModeManager.MODE_NIGHT_NO
+                    "dark" -> UiModeManager.MODE_NIGHT_YES
+                    else -> UiModeManager.MODE_NIGHT_AUTO // Follows the system setting.
+                }
+            )
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = background
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val light = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.run {
+                val light = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+                systemUiVisibility =
+                    if (dark) systemUiVisibility and light.inv() else systemUiVisibility or light
+            }
         }
     }
 

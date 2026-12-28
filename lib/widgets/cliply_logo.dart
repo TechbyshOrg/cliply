@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
-/// The Cliply mark, drawn from `lib/assets/app_logo.svg` so the app does not
-/// need an SVG library for one icon.
+/// The Cliply mark without its launcher tile: violet on light surfaces, white
+/// on dark ones. The paths are those of `branding/Cliply-Purple.svg` and
+/// `Cliply-White.svg`, drawn directly so no SVG library is needed.
 class CliplyLogo extends StatelessWidget {
   const CliplyLogo({super.key, this.height = 28});
 
@@ -12,87 +13,83 @@ class CliplyLogo extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return ExcludeSemantics(
       child: CustomPaint(
-        size: Size(height * _LogoPainter.width / _LogoPainter.height, height),
-        painter: _LogoPainter(dark),
+        size: Size(height * _MarkPainter.aspect, height),
+        painter: _MarkPainter(dark),
       ),
     );
   }
 }
 
-class _LogoPainter extends CustomPainter {
-  const _LogoPainter(this.dark);
+class _MarkPainter extends CustomPainter {
+  const _MarkPainter(this.dark);
 
   final bool dark;
 
-  static const double width = 424.16;
-  static const double height = 530.21;
-  static const Color _ink = Color(0xFF323232);
+  /// The mark's own bounds inside the 1024-unit artwork.
+  static const Rect _bounds = Rect.fromLTRB(252, 210, 772, 811);
+  static final double aspect = _bounds.width / _bounds.height;
+
+  static const Radius _slot = Radius.circular(29);
 
   static final Path _body = Path()
     ..fillType = PathFillType.evenOdd
-    ..moveTo(424.16, 130.81)
-    ..lineTo(424.16, 399.4)
-    ..cubicTo(424.16, 422.9, 424.16, 443.15, 421.98, 459.37)
-    ..cubicTo(419.64, 476.75, 414.37, 493.41, 400.86, 506.92)
-    ..cubicTo(387.35, 520.43, 370.69, 525.7, 353.31, 528.04)
-    ..cubicTo(337.09, 530.22, 316.85, 530.22, 293.34, 530.22)
-    ..lineTo(130.79, 530.22)
-    ..cubicTo(107.29, 530.22, 87.04, 530.22, 70.82, 528.04)
-    ..cubicTo(53.44, 525.7, 36.78, 520.43, 23.27, 506.92)
-    ..cubicTo(9.76, 493.41, 4.49, 476.75, 2.15, 459.37)
-    ..cubicTo(0, 443.15, 0, 422.9, 0, 399.4)
-    ..lineTo(0, 130.81)
-    ..cubicTo(0, 107.31, 0, 87.06, 2.18, 70.84)
-    ..cubicTo(4.52, 53.46, 9.79, 36.8, 23.3, 23.29)
-    ..cubicTo(36.81, 9.78, 53.46, 4.51, 70.84, 2.18)
-    ..cubicTo(87.06, 0, 107.31, 0, 130.81, 0)
-    ..lineTo(291.62, 0)
-    ..cubicTo(292.2, 0, 292.78, 0, 293.36, 0)
-    ..cubicTo(316.86, 0, 337.11, 0, 353.33, 2.18)
-    ..cubicTo(370.71, 4.52, 387.37, 9.79, 400.88, 23.3)
-    ..cubicTo(414.39, 36.81, 419.66, 53.47, 422, 70.85)
-    ..cubicTo(424.18, 87.07, 424.18, 107.31, 424.18, 130.82)
+    // Clipboard, with the lower right corner cut for the fold.
+    ..moveTo(370, 210)
+    ..lineTo(654, 210)
+    ..cubicTo(733, 210, 772, 264, 772, 328)
+    ..lineTo(772, 642)
+    ..quadraticBezierTo(772, 657, 761, 668)
+    ..lineTo(629, 800)
+    ..quadraticBezierTo(618, 811, 603, 811)
+    ..lineTo(370, 811)
+    ..cubicTo(304, 811, 252, 759, 252, 693)
+    ..lineTo(252, 328)
+    ..cubicTo(252, 262, 304, 210, 370, 210)
     ..close()
-    ..moveTo(132.55, 53.02)
-    ..cubicTo(147.19, 53.02, 159.06, 64.89, 159.06, 79.53)
-    ..lineTo(159.06, 106.04)
-    ..cubicTo(159.06, 120.68, 170.93, 132.55, 185.57, 132.55)
-    ..lineTo(238.59, 132.55)
-    ..cubicTo(253.23, 132.55, 265.1, 120.68, 265.1, 106.04)
-    ..lineTo(265.1, 79.53)
-    ..cubicTo(265.1, 64.89, 276.97, 53.02, 291.61, 53.02)
-    ..cubicTo(306.25, 53.02, 318.12, 64.89, 318.12, 79.53)
-    ..lineTo(318.12, 106.04)
-    ..cubicTo(318.12, 149.96, 282.51, 185.57, 238.59, 185.57)
-    ..lineTo(185.57, 185.57)
-    ..cubicTo(141.65, 185.57, 106.04, 149.96, 106.04, 106.04)
-    ..lineTo(106.04, 79.53)
-    ..cubicTo(106.04, 64.89, 117.91, 53.02, 132.55, 53.02)
+    // Clip cutout.
+    ..moveTo(395, 288)
+    ..arcToPoint(const Offset(453, 288), radius: _slot)
+    ..lineTo(453, 303)
+    ..quadraticBezierTo(453, 333, 483, 333)
+    ..lineTo(541, 333)
+    ..quadraticBezierTo(571, 333, 571, 303)
+    ..lineTo(571, 288)
+    ..arcToPoint(const Offset(629, 288), radius: _slot)
+    ..lineTo(629, 303)
+    ..cubicTo(629, 352, 590, 391, 541, 391)
+    ..lineTo(483, 391)
+    ..cubicTo(434, 391, 395, 352, 395, 303)
+    ..close()
+    // Two lines of text.
+    ..addRRect(RRect.fromLTRBR(327, 480, 697, 526, const Radius.circular(23)))
+    ..addRRect(RRect.fromLTRBR(327, 573, 550, 619, const Radius.circular(23)));
+
+  static final Path _fold = Path()
+    ..moveTo(596, 811)
+    ..lineTo(596, 722)
+    ..cubicTo(596, 676, 630, 642, 676, 642)
+    ..lineTo(772, 642)
+    ..quadraticBezierTo(772, 657, 761, 668)
+    ..lineTo(629, 800)
+    ..quadraticBezierTo(618, 811, 603, 811)
     ..close();
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.scale(size.width / width, size.height / height);
-    final body = Paint()..color = dark ? Colors.white : _ink;
-    final lines = Paint()..color = dark ? _ink : Colors.white;
-    canvas.drawRect(const Rect.fromLTWH(71.14, 53.02, 281.88, 149.08), lines);
-    canvas.drawPath(_body, body);
-    for (final (top, length) in const [
-      (249.1, 281.88),
-      (297.81, 228.35),
-      (346.51, 197.64),
-      (395.22, 281.88),
-    ]) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromLTWH(71.14, top, length, 28.59),
-          const Radius.circular(12),
-        ),
-        lines,
+    canvas
+      ..scale(size.height / _bounds.height)
+      ..translate(-_bounds.left, -_bounds.top)
+      ..drawPath(
+        _body,
+        Paint()..color = dark ? Colors.white : const Color(0xFF604CF6),
+      )
+      ..drawPath(
+        _fold,
+        Paint()
+          ..color = dark ? const Color(0xFFCAC5FF) : const Color(0xFFA397FF),
       );
-    }
   }
 
   @override
-  bool shouldRepaint(_LogoPainter oldDelegate) => oldDelegate.dark != dark;
+  bool shouldRepaint(_MarkPainter oldDelegate) => oldDelegate.dark != dark;
 }

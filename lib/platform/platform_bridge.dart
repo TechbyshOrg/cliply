@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 /// Text another app sent through the Android share sheet.
@@ -75,6 +76,24 @@ class PlatformBridge {
       return await _channel.invokeMethod<bool>('systemConfirmsCopy') ?? false;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Matches Android's own surfaces to the theme: the navigation bar now, and the
+  /// launch screen from the next start (Android 12 and later).
+  Future<void> applyAppearance({
+    required ThemeMode mode,
+    required bool dark,
+    required Color background,
+  }) async {
+    try {
+      await _channel.invokeMethod<void>('applyAppearance', {
+        'mode': mode.name,
+        'dark': dark,
+        'background': background.toARGB32(),
+      });
+    } catch (_) {
+      // Cosmetic only.
     }
   }
 

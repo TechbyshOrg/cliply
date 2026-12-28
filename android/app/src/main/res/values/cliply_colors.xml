@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cliply_violet">#604CF6</color>
+    <!-- Same as the page background in lib/theme/app_theme.dart, so launch has no flash. -->
+    <color name="cliply_background">#F7F7FA</color>
+    <!-- Android 7 and 8.0 themes cannot darken the navigation icons, so keep the bar black. -->
+    <color name="cliply_navigation_bar">#000000</color>
+</resources>
