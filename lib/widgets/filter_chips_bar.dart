@@ -1,103 +1,104 @@
+import 'package:cliply/logic/clip_query.dart';
 import 'package:flutter/material.dart';
 
-enum NoteFilter { all, recent, favorites, links, code }
-
-class FilterChipsBar extends StatelessWidget {
-  final NoteFilter activeFilter;
-  final ValueChanged<NoteFilter> onFilterChanged;
-
+/// Horizontally scrolling filters. The trailing edge fades while more filters
+/// are off screen, and the selected one is always scrolled into view.
+class FilterChipsBar extends StatefulWidget {
   const FilterChipsBar({
     super.key,
-    required this.activeFilter,
-    required this.onFilterChanged,
+    required this.active,
+    required this.onChanged,
   });
 
-  String _getFilterLabel(NoteFilter filter) {
-    switch (filter) {
-      case NoteFilter.all:
-        return 'All';
-      case NoteFilter.recent:
-        return 'Recent';
-      case NoteFilter.favorites:
-        return 'Favorites';
-      case NoteFilter.links:
-        return 'Links';
-      case NoteFilter.code:
-        return 'Code';
-    }
+  final ClipFilter active;
+  final ValueChanged<ClipFilter> onChanged;
+
+  @override
+  State<FilterChipsBar> createState() => _FilterChipsBarState();
+}
+
+class _FilterChipsBarState extends State<FilterChipsBar> {
+  final Map<ClipFilter, GlobalKey> _keys = {
+    for (final filter in ClipFilter.values) filter: GlobalKey(),
+  };
+  bool _moreBefore = false;
+  bool _moreAfter = true;
+
+  @override
+  void didUpdateWidget(FilterChipsBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active == widget.active) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _keys[widget.active]?.currentContext;
+      if (target == null || !target.mounted) return;
+      // Leave it alone when it is already clear of the faded edges.
+      final chip = target.findRenderObject()! as RenderBox;
+      final bar = context.findRenderObject()! as RenderBox;
+      final left = chip.localToGlobal(Offset.zero, ancestor: bar).dx;
+      if (left >= 16 && left + chip.size.width <= bar.size.width * 0.88) return;
+      Scrollable.ensureVisible(
+        target,
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 200),
+      );
+    });
   }
 
-  IconData _getFilterIcon(NoteFilter filter) {
-    switch (filter) {
-      case NoteFilter.all:
-        return Icons.notes;
-      case NoteFilter.recent:
-        return Icons.schedule;
-      case NoteFilter.favorites:
-        return Icons.star;
-      case NoteFilter.links:
-        return Icons.link;
-      case NoteFilter.code:
-        return Icons.code;
+  bool _onMetrics(ScrollMetrics metrics) {
+    final before = metrics.extentBefore > 4;
+    final after = metrics.extentAfter > 4;
+    if (before != _moreBefore || after != _moreAfter) {
+      setState(() {
+        _moreBefore = before;
+        _moreAfter = after;
+      });
     }
+    return false;
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return SizedBox(
-      height: 48,
-      child: ListView.builder(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: NoteFilter.values.length,
-        itemBuilder: (context, index) {
-          final filter = NoteFilter.values[index];
-          final isSelected = filter == activeFilter;
-
-          return Padding(
-            padding: const EdgeInsets.only(right: 8.0),
-            child: ChoiceChip(
-              showCheckmark: false,
-              avatar: Icon(
-                _getFilterIcon(filter),
-                size: 16,
-                color: isSelected
-                    ? Colors.white
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-              label: Text(_getFilterLabel(filter)),
-              labelStyle: TextStyle(
-                fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-                color: isSelected
-                    ? Colors.white
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-              selected: isSelected,
-              selectedColor: theme.colorScheme.primary,
-              backgroundColor: theme.brightness == Brightness.light
-                  ? Colors.white
-                  : theme.colorScheme.surface,
-              shadowColor: Colors.transparent,
-              elevation: 0,
-              pressElevation: 0,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-                side: BorderSide(
-                  color: isSelected
-                      ? Colors.transparent
-                      : theme.colorScheme.outline.withAlpha(120),
-                  width: 1,
-                ),
-              ),
-              onSelected: (selected) {
-                if (selected) {
-                  onFilterChanged(filter);
-                }
-              },
+    final scheme = Theme.of(context).colorScheme;
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (n) => _onMetrics(n.metrics),
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: (n) => _onMetrics(n.metrics),
+        child: ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (rect) => LinearGradient(
+            colors: [
+              _moreBefore ? Colors.transparent : Colors.black,
+              Colors.black,
+              Colors.black,
+              _moreAfter ? Colors.transparent : Colors.black,
+            ],
+            stops: const [0, 0.06, 0.88, 1],
+          ).createShader(rect),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                for (final filter in ClipFilter.values)
+                  Padding(
+                    key: _keys[filter],
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(filter.label),
+                      selected: filter == widget.active,
+                      onSelected: (_) => widget.onChanged(filter),
+                      labelStyle: TextStyle(
+                        fontWeight: FontWeight.w500,
+                        color: filter == widget.active
+                            ? scheme.onPrimary
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }

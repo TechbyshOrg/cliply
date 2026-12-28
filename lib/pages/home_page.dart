@@ -1,657 +1,622 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter_svg/flutter_svg.dart';
-import 'package:hive/hive.dart';
+import 'dart:math' as math;
+
+import 'package:cliply/data/app_prefs.dart';
+import 'package:cliply/data/clip_store.dart';
+import 'package:cliply/logic/clip_query.dart';
+import 'package:cliply/logic/clip_text.dart';
+import 'package:cliply/models/clip_type.dart';
 import 'package:cliply/models/item.dart';
-import 'package:cliply/theme/app_theme.dart';
-import 'package:cliply/widgets/note_card.dart';
-import 'package:cliply/widgets/filter_chips_bar.dart';
+import 'package:cliply/pages/clip_editor_page.dart';
+import 'package:cliply/pages/settings_page.dart';
+import 'package:cliply/pages/use_template_page.dart';
+import 'package:cliply/platform/platform_bridge.dart';
+import 'package:cliply/widgets/clip_card.dart';
+import 'package:cliply/widgets/cliply_logo.dart';
 import 'package:cliply/widgets/empty_state.dart';
-import 'package:cliply/widgets/note_bottom_sheet.dart';
+import 'package:cliply/widgets/feedback.dart';
+import 'package:cliply/widgets/filter_chips_bar.dart';
+import 'package:flutter/material.dart';
 
-enum SortOption { lastUpdated, titleAsc, charCountDesc }
+class HomePage extends StatefulWidget {
+  const HomePage({
+    super.key,
+    required this.store,
+    required this.prefs,
+    required this.platform,
+  });
 
-class Homepage extends StatefulWidget {
-  const Homepage({super.key});
+  final ClipStore store;
+  final AppPrefs prefs;
+  final PlatformBridge platform;
 
   @override
-  State<Homepage> createState() => _HomepageState();
+  State<HomePage> createState() => _HomePageState();
 }
 
-class _HomepageState extends State<Homepage> {
-  final ScrollController _scrollController = ScrollController();
-  late Box<Item> itemsBox;
-  
-  // Search and Filter States
-  final TextEditingController _searchController = TextEditingController();
-  NoteFilter _activeFilter = NoteFilter.all;
-  SortOption _sortOption = SortOption.lastUpdated;
-  bool _isGridView = false;
-  bool _isFabExtended = true;
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  final TextEditingController _search = TextEditingController();
+  final ValueNotifier<Object?> _openCard = ValueNotifier(null);
+  final GlobalKey _headerKey = GlobalKey();
+
+  ClipFilter _filter = ClipFilter.all;
+  String _query = '';
+
+  /// Result of the current query; cleared whenever its inputs change.
+  ClipView? _view;
+
+  GlobalKey<ClipEditorPageState>? _editor;
+  final List<SharedText> _shares = [];
+  bool _handlingShares = false;
+
+  ClipStore get _store => widget.store;
 
   @override
   void initState() {
     super.initState();
-    itemsBox = Hive.box<Item>('itemsBox');
-    
-    _searchController.addListener(() {
-      setState(() {});
-    });
-
-    // Animate FAB on scroll
-    _scrollController.addListener(() {
-      if (_scrollController.position.userScrollDirection == ScrollDirection.reverse) {
-        if (_isFabExtended) {
-          setState(() {
-            _isFabExtended = false;
-          });
-        }
-      } else if (_scrollController.position.userScrollDirection == ScrollDirection.forward) {
-        if (!_isFabExtended) {
-          setState(() {
-            _isFabExtended = true;
-          });
-        }
-      }
+    _store.addListener(_refresh);
+    widget.prefs.addListener(_refresh);
+    _search.addListener(_onSearchChanged);
+    WidgetsBinding.instance.addObserver(this);
+    widget.platform.onShareReceived = _receiveShare;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _restoreDraft();
+      _receiveShare();
     });
   }
 
   @override
   void dispose() {
-    _scrollController.dispose();
-    _searchController.dispose();
+    widget.platform.onShareReceived = null;
+    WidgetsBinding.instance.removeObserver(this);
+    _store.removeListener(_refresh);
+    widget.prefs.removeListener(_refresh);
+    _search.dispose();
+    _openCard.dispose();
     super.dispose();
   }
 
-  // Get and filter notes from Hive
-  List<Item> _getFilteredAndSortedNotes() {
-    List<Item> allNotes = itemsBox.values.toList();
-    final query = _searchController.text.trim().toLowerCase();
-
-    // 1. Filter by NoteFilter type
-    List<Item> filtered = allNotes.where((note) {
-      switch (_activeFilter) {
-        case NoteFilter.all:
-          return true;
-        case NoteFilter.recent:
-          // Recent: edited in the last 48 hours or is among the top 5 newest
-          final diff = DateTime.now().difference(note.lastUpdated);
-          return diff.inHours <= 48;
-        case NoteFilter.favorites:
-          return note.favorite;
-        case NoteFilter.links:
-          return note.itemType == 'link';
-        case NoteFilter.code:
-          return note.itemType == 'code';
-      }
-    }).toList();
-
-    // 2. Filter by search query
-    if (query.isNotEmpty) {
-      filtered = filtered.where((note) {
-        return note.title.toLowerCase().contains(query) ||
-               note.content.toLowerCase().contains(query);
-      }).toList();
-    }
-
-    // 3. Sort
-    filtered.sort((a, b) {
-      switch (_sortOption) {
-        case SortOption.lastUpdated:
-          return b.lastUpdated.compareTo(a.lastUpdated);
-        case SortOption.titleAsc:
-          return a.title.toLowerCase().compareTo(b.title.toLowerCase());
-        case SortOption.charCountDesc:
-          return b.content.length.compareTo(a.content.length);
-      }
-    });
-
-    return filtered;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // "Today" and "Recent" may have moved on while the app was away.
+    if (state == AppLifecycleState.resumed) _refresh();
   }
 
-  void _openNoteSheet({Item? item}) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => NoteBottomSheet(
-        item: item,
-        onSave: ({
-          required String title,
-          required String content,
-          required String type,
-          required bool isPinned,
-          required bool isFavorite,
-        }) {
-          final now = DateTime.now();
-          if (item == null) {
-            // Add note
-            final newItem = Item(
-              id: itemsBox.isNotEmpty
-                  ? itemsBox.values.map((e) => e.id).reduce((a, b) => a > b ? a : b) + 1
-                  : 1,
-              title: title,
-              content: content,
-              type: type,
-              isPinned: isPinned,
-              isFavorite: isFavorite,
-              updatedAt: now,
-            );
-            itemsBox.add(newItem);
-          } else {
-            // Update note
-            setState(() {
-              item.title = title;
-              item.content = content;
-              item.type = type;
-              item.isPinned = isPinned;
-              item.isFavorite = isFavorite;
-              item.updatedAt = now;
-            });
-            item.save();
-          }
-          Navigator.pop(context);
-          setState(() {});
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(item == null ? 'Note created successfully' : 'Note updated successfully'),
-              behavior: SnackBarBehavior.floating,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-            ),
+  void _refresh() {
+    if (!mounted) return;
+    _openCard.value = null;
+    setState(() => _view = null);
+  }
+
+  void _onSearchChanged() {
+    if (_search.text == _query) return; // Only the cursor moved.
+    _query = _search.text;
+    _refresh();
+  }
+
+  void _setFilter(ClipFilter filter) {
+    _filter = filter;
+    _refresh();
+  }
+
+  // Editor, drafts and incoming shares
+
+  Future<void> _openEditor({
+    Item? item,
+    ClipDraft? draft,
+    bool isIncomingShare = false,
+  }) async {
+    _openCard.value = null;
+    FocusManager.instance.primaryFocus?.unfocus();
+    final key = GlobalKey<ClipEditorPageState>();
+    _editor = key;
+    final result = await Navigator.of(context).push(
+      MaterialPageRoute<EditorResult>(
+        builder: (_) => ClipEditorPage(
+          key: key,
+          store: _store,
+          prefs: widget.prefs,
+          platform: widget.platform,
+          item: item,
+          draft: draft,
+          isIncomingShare: isIncomingShare,
+        ),
+      ),
+    );
+    if (_editor == key) _editor = null;
+    if (!mounted) return;
+    final message = result?.message;
+    if (message != null) showMessage(context, message);
+    final existing = result?.openExisting;
+    if (existing != null) {
+      _openEditor(item: existing);
+    }
+    _openNextShare();
+  }
+
+  void _restoreDraft() {
+    final draft = widget.prefs.draft;
+    if (draft == null) return;
+    final key = draft.clipKey;
+    _openEditor(item: key == null ? null : _store.byKey(key), draft: draft);
+    showMessage(
+      context,
+      'Restored your unsaved clip',
+      duration: const Duration(seconds: 4),
+    );
+  }
+
+  Future<void> _receiveShare() async {
+    final shared = await widget.platform.takeSharedText();
+    if (shared == null || !mounted) return;
+    if (shared.text == null) {
+      showError(context, shared.error ?? 'There was no text to save.');
+      return;
+    }
+    _shares.add(shared);
+    await _openNextShare();
+  }
+
+  /// Opens waiting shares one at a time without ever dropping unsaved work.
+  Future<void> _openNextShare() async {
+    if (_handlingShares) return;
+    _handlingShares = true;
+    try {
+      while (_shares.isNotEmpty && mounted) {
+        if (_editor != null && _editor!.currentState == null) {
+          // Just pushed (a restored draft, say): wait to learn if it is unsaved.
+          await WidgetsBinding.instance.endOfFrame;
+          if (!mounted) return;
+        }
+        if (_editor?.currentState?.isDirty ?? false) {
+          if (!mounted) return;
+          final replace = await confirm(
+            context,
+            title: 'You have an unsaved clip open',
+            message:
+                'Finish it first and the shared text will open afterwards, or '
+                'discard it and open the shared text now.',
+            cancelLabel: 'Finish first',
+            confirmLabel: 'Discard and open',
+            destructive: true,
           );
-        },
+          if (!replace || !mounted) return; // Resumes when the editor closes.
+          await widget.prefs.saveDraft(null);
+          if (!mounted) return;
+        }
+        if (_editor != null && mounted) {
+          Navigator.of(context).popUntil((route) => route.isFirst);
+        }
+        final shared = _shares.removeAt(0);
+        final subject = shared.subject?.replaceAll(RegExp(r'\s+'), ' ').trim();
+        _openEditor(
+          isIncomingShare: true,
+          draft: ClipDraft(
+            title: subject ?? '',
+            content: shared.text!,
+            type: ClipType.text.key,
+            isPinned: false,
+            isFavorite: false,
+          ),
+        );
+        // Let the new editor build, so the next share sees its content.
+        await WidgetsBinding.instance.endOfFrame;
+      }
+    } finally {
+      _handlingShares = false;
+    }
+  }
+
+  Future<void> _pasteNewClip() async {
+    final text = await readClipboard(context);
+    if (text == null || !mounted) return;
+    await _openEditor(
+      isIncomingShare: true,
+      draft: ClipDraft(
+        title: '',
+        content: text,
+        type: ClipType.text.key,
+        isPinned: false,
+        isFavorite: false,
       ),
     );
   }
 
-  void _deleteNote(Item note) {
-    showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        final theme = Theme.of(context);
-        return AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Text('Delete Note'),
-          content: const Text('Are you sure you want to permanently delete this note?'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text('Cancel', style: TextStyle(color: theme.colorScheme.onSurfaceVariant)),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                note.delete();
-                Navigator.pop(context);
-                setState(() {});
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: const Text('Note deleted'),
-                    behavior: SnackBarBehavior.floating,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                );
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: theme.colorScheme.error,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              child: const Text('Delete'),
-            ),
-          ],
-        );
-      },
-    );
-  }
+  // Clip actions
 
-  void _shareNote(String content) {
-    Clipboard.setData(ClipboardData(text: content)).then((_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Copied note contents to clipboard for sharing!'),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        ),
-      );
-    });
-  }
-
-  void _showSortSheet() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) {
-        final theme = Theme.of(context);
-        return Container(
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Center(
-                  child: Container(
-                    margin: const EdgeInsets.only(top: 10, bottom: 6),
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.outline.withAlpha(150),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                  child: Text(
-                    'Sort Notes By',
-                    style: theme.textTheme.titleLarge?.copyWith(fontSize: 18, fontWeight: FontWeight.bold),
-                  ),
-                ),
-                const Divider(height: 1),
-                _buildSortOptionTile(
-                  icon: Icons.update_rounded,
-                  title: 'Last Updated',
-                  option: SortOption.lastUpdated,
-                  theme: theme,
-                ),
-                _buildSortOptionTile(
-                  icon: Icons.sort_by_alpha_rounded,
-                  title: 'Title (A-Z)',
-                  option: SortOption.titleAsc,
-                  theme: theme,
-                ),
-                _buildSortOptionTile(
-                  icon: Icons.text_fields_rounded,
-                  title: 'Character Count',
-                  option: SortOption.charCountDesc,
-                  theme: theme,
-                ),
-              ],
-            ),
+  /// Works from the storage key, not the card's snapshot, so rapid repeated taps
+  /// always act on the current state of the right clip.
+  void _onAction(Object? key, ClipAction action) {
+    final item = _store.byKey(key);
+    if (item == null) return;
+    switch (action) {
+      case ClipAction.copy:
+        copyText(context, item.content);
+      case ClipAction.use:
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) =>
+                UseTemplatePage(item: item, platform: widget.platform),
           ),
         );
-      },
-    );
+      case ClipAction.openLink:
+        _openLink(item);
+      case ClipAction.edit:
+        _openEditor(item: item);
+      case ClipAction.share:
+        guardPlatform(context, () => widget.platform.shareText(item.content));
+      case ClipAction.pin:
+        _change(() => _store.update(key, isPinned: !item.pinned));
+      case ClipAction.favorite:
+        _change(() => _store.update(key, isFavorite: !item.favorite));
+      case ClipAction.delete:
+        _delete(key, item);
+    }
   }
 
-  Widget _buildSortOptionTile({
-    required IconData icon,
-    required String title,
-    required SortOption option,
-    required ThemeData theme,
-  }) {
-    final isSelected = _sortOption == option;
-    return ListTile(
-      leading: Icon(icon, color: isSelected ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant),
-      title: Text(
-        title,
-        style: TextStyle(
-          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-          color: isSelected ? theme.colorScheme.primary : theme.colorScheme.onSurface,
-        ),
+  void _openLink(Item item) {
+    final uri = parseWebLink(item.content);
+    if (uri == null) {
+      showError(context, 'This isn’t a web link Cliply can open.');
+      return;
+    }
+    guardPlatform(context, () => widget.platform.openLink(uri));
+  }
+
+  Future<bool> _change(Future<void> Function() write) async {
+    try {
+      await write();
+      return true;
+    } catch (_) {
+      if (mounted) {
+        showError(context, 'Couldn’t save that change. Please try again.');
+      }
+      return false;
+    }
+  }
+
+  Future<void> _delete(Object? key, Item item) async {
+    final label = displayLabel(item);
+    final confirmed = await confirm(
+      context,
+      title: 'Delete clip?',
+      message: '“$label” will be deleted from this device.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+
+    late final DeletedClip deleted;
+    final done = await _change(() async => deleted = await _store.delete(key));
+    if (!done || !mounted) return;
+    final short = label.length > 40 ? '${safeTruncate(label, 40)}…' : label;
+    showMessage(
+      context,
+      'Deleted “$short”',
+      duration: const Duration(seconds: 8),
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => _change(() => _store.restore(deleted)),
       ),
-      trailing: isSelected ? Icon(Icons.check_rounded, color: theme.colorScheme.primary) : null,
-      onTap: () {
-        setState(() {
-          _sortOption = option;
-        });
-        Navigator.pop(context);
-      },
     );
   }
 
-  String _getSectionTitle(int count) {
-    String filterName = 'NOTES';
-    switch (_activeFilter) {
-      case NoteFilter.all:
-        filterName = 'ALL NOTES';
-        break;
-      case NoteFilter.recent:
-        filterName = 'RECENT NOTES';
-        break;
-      case NoteFilter.favorites:
-        filterName = 'FAVORITES';
-        break;
-      case NoteFilter.links:
-        filterName = 'LINKS';
-        break;
-      case NoteFilter.code:
-        filterName = 'CODE SNIPPETS';
-        break;
-    }
-    return '$filterName • $count';
-  }
-
-  String _getEmptyStateTitle() {
-    switch (_activeFilter) {
-      case NoteFilter.favorites:
-        return 'No favorites yet';
-      case NoteFilter.links:
-        return 'No links saved';
-      case NoteFilter.code:
-        return 'No code snippets';
-      default:
-        return 'Write down your ideas';
-    }
-  }
-
-  String _getEmptyStateDescription() {
-    switch (_activeFilter) {
-      case NoteFilter.favorites:
-        return 'Pin or favorite notes from their action menu to make them show up here.';
-      case NoteFilter.links:
-        return 'Save articles, website URLs, and hyperlinks for easy access later.';
-      case NoteFilter.code:
-        return 'Organize your scripts, functions, terminal commands, and configuration code blocks.';
-      default:
-        return 'Create a note to start organizing your daily thoughts, code snippets, and web links.';
-    }
-  }
+  // Layout
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    final visibleNotes = _getFilteredAndSortedNotes();
-    final pinnedNotes = visibleNotes.where((note) => note.pinned).toList();
-    final regularNotes = visibleNotes.where((note) => !note.pinned).toList();
+    final prefs = widget.prefs;
+    final view = _view ??= queryClips(
+      _store.items,
+      filter: _filter,
+      sort: prefs.sort,
+      search: _query,
+      now: DateTime.now(),
+    );
+    // On short screens (landscape phones) the search and filters scroll away.
+    final compact = MediaQuery.sizeOf(context).height < 480;
+    final header = KeyedSubtree(key: _headerKey, child: _buildHeader());
 
     return Scaffold(
-      body: SafeArea(
-        child: Column(
+      appBar: AppBar(
+        titleSpacing: 16,
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            // Top App Bar
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Row(
-                children: [
-                  SvgPicture.string(
-                    _getSvgLogo(theme.brightness == Brightness.dark),
-                    width: 28,
-                    height: 28,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Cliply',
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: -0.5,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  // Note count badge
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primary.withAlpha(25),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      '${itemsBox.length}',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: theme.colorScheme.primary,
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-
-                  // Sort Button
-                  IconButton(
-                    icon: const Icon(Icons.sort_rounded),
-                    tooltip: 'Sort Options',
-                    onPressed: _showSortSheet,
-                  ),
-
-                  // Grid/List Toggle
-                  IconButton(
-                    icon: Icon(_isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded),
-                    tooltip: _isGridView ? 'Switch to List View' : 'Switch to Grid View',
-                    onPressed: () {
-                      setState(() {
-                        _isGridView = !_isGridView;
-                      });
-                    },
-                  ),
-
-                  // Dark/Light Theme Toggle
-                  ValueListenableBuilder<ThemeMode>(
-                    valueListenable: AppTheme.themeModeNotifier,
-                    builder: (context, currentMode, _) {
-                      final isSystemDark = MediaQuery.of(context).platformBrightness == Brightness.dark;
-                      final activeDark = currentMode == ThemeMode.dark || 
-                                         (currentMode == ThemeMode.system && isSystemDark);
-                      return IconButton(
-                        icon: Icon(activeDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded),
-                        tooltip: activeDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-                        onPressed: () {
-                          AppTheme.themeModeNotifier.value =
-                              activeDark ? ThemeMode.light : ThemeMode.dark;
-                        },
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ),
-
-            // Search Bar
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: TextField(
-                controller: _searchController,
-                decoration: InputDecoration(
-                  hintText: 'Search notes, links, snippets...',
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  suffixIcon: _searchController.text.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear_rounded),
-                          onPressed: () => _searchController.clear(),
-                        )
-                      : null,
+            const CliplyLogo(height: 26),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Text(
+                'Cliply',
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
                 ),
               ),
             ),
-
-            const SizedBox(height: 8),
-
-            // Filter Chips Bar
-            FilterChipsBar(
-              activeFilter: _activeFilter,
-              onFilterChanged: (filter) {
-                setState(() {
-                  _activeFilter = filter;
-                });
-              },
+          ],
+        ),
+        actions: [
+          if (!_store.isEmpty) ...[
+            IconButton(
+              tooltip: 'Sort',
+              icon: const Icon(Icons.sort_rounded),
+              onPressed: () => chooseSort(context, prefs),
             ),
-
-            const SizedBox(height: 8),
-
-            // Refresh & Scrollable Notes List/Grid
+            IconButton(
+              tooltip: prefs.isGrid ? 'Show as list' : 'Show as grid',
+              icon: Icon(
+                prefs.isGrid
+                    ? Icons.view_agenda_outlined
+                    : Icons.grid_view_rounded,
+              ),
+              onPressed: () => prefs.setGrid(!prefs.isGrid),
+            ),
+          ],
+          IconButton(
+            tooltip: 'Settings',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => SettingsPage(
+                  store: _store,
+                  prefs: prefs,
+                  platform: widget.platform,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+        ],
+      ),
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            if (!compact) header,
             Expanded(
-              child: RefreshIndicator(
-                onRefresh: () async {
-                  setState(() {});
+              child: NotificationListener<ScrollStartNotification>(
+                onNotification: (notification) {
+                  if (notification.metrics.axis == Axis.vertical) {
+                    _openCard.value = null;
+                  }
+                  return false;
                 },
-                child: CustomScrollView(
-                  controller: _scrollController,
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  slivers: [
-                    // Pinned Notes Section
-                    if (pinnedNotes.isNotEmpty) ...[
-                      SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                        sliver: SliverToBoxAdapter(
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.push_pin_rounded,
-                                size: 12,
-                                color: theme.colorScheme.onSurfaceVariant.withAlpha(150),
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                'PINNED',
-                                style: theme.textTheme.labelLarge?.copyWith(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 1.2,
-                                  color: theme.colorScheme.onSurfaceVariant.withAlpha(150),
-                                ),
-                              ),
-                            ],
+                child: LayoutBuilder(
+                  builder: (context, constraints) => CustomScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    slivers: [
+                      if (compact) SliverToBoxAdapter(child: header),
+                      if (view.isEmpty)
+                        SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: _buildEmpty(),
+                        )
+                      else ...[
+                        if (view.pinned.isNotEmpty)
+                          ..._section(
+                            'Pinned',
+                            view.pinned,
+                            constraints.maxWidth,
                           ),
-                        ),
-                      ),
-                      _isGridView
-                          ? _buildNotesGrid(pinnedNotes)
-                          : _buildNotesList(pinnedNotes),
+                        if (view.others.isNotEmpty)
+                          ..._section(
+                            view.pinned.isNotEmpty
+                                ? 'Others'
+                                : _query.trim().isNotEmpty
+                                ? 'Results'
+                                : _filter == ClipFilter.all
+                                ? 'All clips'
+                                : _filter.label,
+                            view.others,
+                            constraints.maxWidth,
+                          ),
+                        // Keeps the last card clear of the floating button.
+                        const SliverToBoxAdapter(child: SizedBox(height: 96)),
+                      ],
                     ],
-
-                    // Standard Notes Section Header
-                    if (regularNotes.isNotEmpty || pinnedNotes.isNotEmpty)
-                      SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-                        sliver: SliverToBoxAdapter(
-                          child: Text(
-                            _getSectionTitle(regularNotes.length),
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 1.2,
-                              color: theme.colorScheme.onSurfaceVariant.withAlpha(150),
-                            ),
-                          ),
-                        ),
-                      ),
-
-                    // Empty State or Notes List/Grid
-                    if (visibleNotes.isEmpty)
-                      SliverFillRemaining(
-                        hasScrollBody: false,
-                        child: EmptyState(
-                          title: _getEmptyStateTitle(),
-                          description: _getEmptyStateDescription(),
-                          onActionPressed: () => _openNoteSheet(),
-                          actionLabel: 'Create Note',
-                        ),
-                      )
-                    else
-                      _isGridView
-                          ? _buildNotesGrid(regularNotes)
-                          : _buildNotesList(regularNotes),
-
-                    // Extra space at bottom to prevent FAB covering card content
-                    const SliverToBoxAdapter(
-                      child: SizedBox(height: 100),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openNoteSheet(),
-        isExtended: _isFabExtended,
-        icon: const Icon(Icons.add_rounded, size: 24),
-        label: const Text(
-          'New Note',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
-      ),
+      // The empty screen has its own, more descriptive buttons.
+      floatingActionButton: _store.isEmpty
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: _openEditor,
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('New clip'),
+            ),
     );
   }
 
-  Widget _buildNotesList(List<Item> notes) {
-    return SliverPadding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      sliver: SliverList(
-        delegate: SliverChildBuilderDelegate(
-          (context, index) {
-            final note = notes[index];
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: NoteCard(
-                item: note,
-                isGridView: false,
-                onTap: () => _openNoteSheet(item: note),
-                onEdit: () => _openNoteSheet(item: note),
-                onDelete: () => _deleteNote(note),
-                onTogglePin: () {
-                  setState(() {
-                    note.isPinned = !note.pinned;
-                  });
-                  note.save();
-                },
-                onToggleFavorite: () {
-                  setState(() {
-                    note.isFavorite = !note.favorite;
-                  });
-                  note.save();
-                },
-                onShare: _shareNote,
+  Widget _buildHeader() {
+    if (_store.isEmpty) return const SizedBox.shrink();
+    return Column(
+      children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 752),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: TextField(
+                controller: _search,
+                textInputAction: TextInputAction.search,
+                autocorrect: false,
+                decoration: InputDecoration(
+                  hintText: 'Search clips',
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: _search.clear,
+                        ),
+                ),
               ),
-            );
-          },
-          childCount: notes.length,
+            ),
+          ),
         ),
-      ),
+        FilterChipsBar(active: _filter, onChanged: _setFilter),
+      ],
     );
   }
 
-  Widget _buildNotesGrid(List<Item> notes) {
-    return SliverPadding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      sliver: SliverGrid(
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 12,
-          childAspectRatio: 0.9,
-        ),
-        delegate: SliverChildBuilderDelegate(
-          (context, index) {
-            final note = notes[index];
-            return NoteCard(
-              item: note,
-              isGridView: true,
-              onTap: () => _openNoteSheet(item: note),
-              onEdit: () => _openNoteSheet(item: note),
-              onDelete: () => _deleteNote(note),
-              onTogglePin: () {
-                setState(() {
-                  note.isPinned = !note.pinned;
-                });
-                note.save();
-              },
-              onToggleFavorite: () {
-                setState(() {
-                  note.isFavorite = !note.favorite;
-                });
-                note.save();
-              },
-              onShare: _shareNote,
-            );
-          },
-          childCount: notes.length,
+  List<Widget> _section(String title, List<Item> items, double width) {
+    final theme = Theme.of(context);
+    final side = math.max(
+      16.0,
+      (width - (widget.prefs.isGrid ? 1100 : 720)) / 2,
+    );
+    final showLength = widget.prefs.sort == SortOption.charCountDesc;
+    Widget card(Item item, {required bool isGrid}) => ClipCard(
+      key: ValueKey(_store.keyOf(item)),
+      item: item,
+      clipKey: _store.keyOf(item),
+      isGrid: isGrid,
+      showLength: showLength,
+      openCard: _openCard,
+      onAction: _onAction,
+    );
+    final indexes = {
+      for (final (i, item) in items.indexed) _store.keyOf(item): i,
+    };
+    int? findIndex(Key key) => key is ValueKey ? indexes[key.value] : null;
+
+    final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    return [
+      SliverPadding(
+        padding: EdgeInsets.fromLTRB(side, 12, side, 8),
+        sliver: SliverToBoxAdapter(
+          child: Semantics(
+            header: true,
+            child: Text(
+              '$title · ${items.length}',
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
         ),
       ),
-    );
+      SliverPadding(
+        padding: EdgeInsets.symmetric(horizontal: side),
+        sliver: widget.prefs.isGrid
+            ? SliverGrid(
+                gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                  // Fewer, wider columns as the text gets larger.
+                  maxCrossAxisExtent: 220 * math.max(1, textScale),
+                  mainAxisExtent: 116 + 106 * textScale,
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, i) => card(items[i], isGrid: true),
+                  childCount: items.length,
+                  findChildIndexCallback: findIndex,
+                ),
+              )
+            : SliverList(
+                delegate: SliverChildBuilderDelegate(
+                  (context, i) => Padding(
+                    key: ValueKey(_store.keyOf(items[i])),
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: card(items[i], isGrid: false),
+                  ),
+                  childCount: items.length,
+                  findChildIndexCallback: findIndex,
+                ),
+              ),
+      ),
+    ];
   }
 
-  String _getSvgLogo(bool isDark) {
-    final backingColor = isDark ? '#ffffff' : '#323232';
-    final stripesColor = isDark ? '#323232' : '#ffffff';
-    return '''<svg id="Layer_2" data-name="Layer 2" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 424.16 530.21"><g id="Layer_1-2" data-name="Layer 1"><g><rect fill="$stripesColor" x="71.14" y="53.02" width="281.88" height="149.08"/><path fill="$backingColor" fill-rule="evenodd" d="M424.16,130.81v268.59c0,23.5,0,43.75-2.18,59.97-2.34,17.38-7.61,34.04-21.12,47.55-13.51,13.51-30.17,18.78-47.55,21.12-16.22,2.18-36.46,2.18-59.97,2.18h-162.55c-23.5,0-43.75,0-59.97-2.18-17.38-2.34-34.04-7.61-47.55-21.12-13.51-13.51-18.78-30.17-21.12-47.55C0,443.15,0,422.9,0,399.4V130.81c0-23.5,0-43.75,2.18-59.97,2.34-17.38,7.61-34.04,21.12-47.55C36.81,9.78,53.46,4.51,70.84,2.18,87.06,0,107.31,0,130.81,0h160.81C292.2,0,292.78,0,293.36,0c23.5,0,43.75,0,59.97,2.18,17.38,2.34,34.04,7.61,47.55,21.12,13.51,13.51,18.78,30.17,21.12,47.55,2.18,16.22,2.18,36.46,2.18,59.97ZM132.55,53.02c14.64,0,26.51,11.87,26.51,26.51v26.51c0,14.64,11.87,26.51,26.51,26.51h53.02c14.64,0,26.51-11.87,26.51-26.51v-26.51c0-14.64,11.87-26.51,26.51-26.51s26.51,11.87,26.51,26.51v26.51c0,43.92-35.61,79.53-79.53,79.53h-53.02c-43.92,0-79.53-35.61-79.53-79.53v-26.51c0-14.64,11.87-26.51,26.51-26.51Z"/><g><rect fill="$stripesColor" x="71.14" y="249.1" width="281.88" height="28.59" rx="12" ry="12"/><rect fill="$stripesColor" x="71.14" y="297.81" width="228.35" height="28.59" rx="12" ry="12"/><rect fill="$stripesColor" x="71.14" y="346.51" width="197.64" height="28.59" rx="12" ry="12"/><rect fill="$stripesColor" x="71.14" y="395.22" width="281.88" height="28.59" rx="12" ry="12"/></g></g></g></svg>''';
+  Widget _buildEmpty() {
+    final newClip = FilledButton.icon(
+      onPressed: _openEditor,
+      icon: const Icon(Icons.add_rounded, size: 20),
+      label: const Text('New clip'),
+    );
+    if (_store.isEmpty) {
+      return EmptyState(
+        icon: Icons.content_paste_go_rounded,
+        title: 'Save it once, reuse it anytime',
+        description:
+            'Keep replies, links, code and templates here, then copy them with '
+            'one tap. You can also share text to Cliply from other apps.',
+        actions: [
+          newClip,
+          OutlinedButton.icon(
+            onPressed: _pasteNewClip,
+            icon: const Icon(Icons.content_paste_rounded, size: 20),
+            label: const Text('Paste from clipboard'),
+          ),
+        ],
+      );
+    }
+    final query = _query.trim();
+    if (query.isNotEmpty) {
+      final filtered = _filter != ClipFilter.all;
+      final shown = query.length > 60 ? '${safeTruncate(query, 60)}…' : query;
+      return EmptyState(
+        icon: Icons.search_off_rounded,
+        title: 'No results for “$shown”',
+        description: filtered
+            ? 'Only searching in ${_filter.label}.'
+            : 'Check the spelling or try fewer words.',
+        actions: [
+          if (filtered)
+            FilledButton(
+              onPressed: () => _setFilter(ClipFilter.all),
+              child: const Text('Search all clips'),
+            ),
+          OutlinedButton(
+            onPressed: _search.clear,
+            child: const Text('Clear search'),
+          ),
+        ],
+      );
+    }
+    final (icon, title, description) = switch (_filter) {
+      ClipFilter.favorites => (
+        Icons.star_outline_rounded,
+        'No favorites yet',
+        'Open a clip’s menu and choose “Add to favorites”.',
+      ),
+      ClipFilter.links => (
+        ClipType.link.icon,
+        'No links yet',
+        'Web addresses you save are recognised automatically.',
+      ),
+      ClipFilter.code => (
+        ClipType.code.icon,
+        'No code yet',
+        'Choose Code when saving to keep commands and snippets exactly as '
+            'written.',
+      ),
+      ClipFilter.templates => (
+        ClipType.template.icon,
+        'No templates yet',
+        'Templates are texts with blanks, like “Hi {{name}}”. You fill in the '
+            'blanks each time.',
+      ),
+      ClipFilter.recent => (
+        Icons.schedule_rounded,
+        'Nothing recent',
+        'Clips you’ve added or edited in the last two days appear here.',
+      ),
+      ClipFilter.text || ClipFilter.all => (
+        ClipType.text.icon,
+        'No text clips yet',
+        'Plain text you save appears here.',
+      ),
+    };
+    return EmptyState(icon: icon, title: title, description: description);
   }
 }

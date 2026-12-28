@@ -1,34 +1,90 @@
+import 'package:cliply/data/app_prefs.dart';
+import 'package:cliply/data/clip_store.dart';
 import 'package:cliply/pages/home_page.dart';
+import 'package:cliply/pages/storage_error_page.dart';
+import 'package:cliply/platform/platform_bridge.dart';
 import 'package:cliply/theme/app_theme.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:hive_flutter/hive_flutter.dart';
-import 'package:cliply/models/item.dart';
+import 'package:flutter/services.dart';
+import 'package:hive/hive.dart';
+import 'package:path_provider/path_provider.dart';
 
-void main() async {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Hive.initFlutter();
-  Hive.registerAdapter(ItemAdapter());
-  await Hive.openBox<Item>('itemsBox');
-  runApp(const MyApp());
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks([
+      'Inter',
+    ], await rootBundle.loadString('assets/fonts/Inter-OFL.txt'));
+  });
+
+  String? directory;
+  ClipStore? store;
+  var prefs = AppPrefs(null);
+  try {
+    directory = (await getApplicationDocumentsDirectory()).path;
+    Hive.init(directory);
+    final opening = AppPrefs.open();
+    store = await ClipStore.open();
+    prefs = await opening;
+  } catch (_) {
+    // Handled by the storage error page. Nothing is deleted or replaced here.
+  }
+  runApp(
+    CliplyApp(
+      store: store,
+      prefs: prefs,
+      platform: PlatformBridge(),
+      storageDirectory: directory,
+    ),
+  );
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+class CliplyApp extends StatefulWidget {
+  const CliplyApp({
+    super.key,
+    required this.store,
+    required this.prefs,
+    required this.platform,
+    this.storageDirectory,
+  });
+
+  /// Null when the clip database could not be opened.
+  final ClipStore? store;
+  final AppPrefs prefs;
+  final PlatformBridge platform;
+  final String? storageDirectory;
+
+  @override
+  State<CliplyApp> createState() => _CliplyAppState();
+}
+
+class _CliplyAppState extends State<CliplyApp> {
+  late ClipStore? _store = widget.store;
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<ThemeMode>(
-      valueListenable: AppTheme.themeModeNotifier,
-      builder: (context, currentThemeMode, _) {
-        return MaterialApp(
-          debugShowCheckedModeBanner: false,
-          title: 'Cliply',
-          theme: AppTheme.lightTheme,
-          darkTheme: AppTheme.darkTheme,
-          themeMode: currentThemeMode,
-          home: const Homepage(),
-        );
-      },
+    final store = _store;
+    return ListenableBuilder(
+      listenable: widget.prefs,
+      builder: (context, home) => MaterialApp(
+        debugShowCheckedModeBanner: false,
+        title: 'Cliply',
+        theme: AppTheme.light,
+        darkTheme: AppTheme.dark,
+        themeMode: widget.prefs.themeMode,
+        home: home,
+      ),
+      child: store == null
+          ? StorageErrorPage(
+              directory: widget.storageDirectory,
+              onOpened: (store) => setState(() => _store = store),
+            )
+          : HomePage(
+              store: store,
+              prefs: widget.prefs,
+              platform: widget.platform,
+            ),
     );
   }
 }
