@@ -29,7 +29,7 @@ import kotlin.concurrent.thread
  */
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
-    private var pendingShare: Map<String, String?>? = null
+    private val pendingShares = ArrayDeque<Map<String, String?>>()
     private var documentResult: MethodChannel.Result? = null
     private var exportBytes: ByteArray? = null
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -63,10 +63,7 @@ class MainActivity : FlutterActivity() {
 
     private fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
-            "takeShare" -> {
-                result.success(pendingShare)
-                pendingShare = null
-            }
+            "takeShare" -> result.success(pendingShares.removeFirstOrNull())
             "shareText" -> shareText(call.argument<String>("text").orEmpty(), result)
             "openLink" -> openLink(call.argument<String>("url").orEmpty(), result)
             "exportFile" -> {
@@ -140,7 +137,7 @@ class MainActivity : FlutterActivity() {
     /** Returns true if [intent] was a share, whether or not it was usable. */
     private fun receiveShare(intent: Intent?): Boolean {
         if (intent?.action != Intent.ACTION_SEND) return false
-        pendingShare = try {
+        val share = try {
             val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
             when {
                 text.isNullOrBlank() && intent.hasExtra(Intent.EXTRA_STREAM) ->
@@ -158,6 +155,7 @@ class MainActivity : FlutterActivity() {
             // Another app can put anything in the extras, including unreadable parcels.
             mapOf("error" to "The shared text couldn’t be read.")
         }
+        pendingShares.addLast(share)
         return true
     }
 

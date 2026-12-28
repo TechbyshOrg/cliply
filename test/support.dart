@@ -63,9 +63,7 @@ class FakePlatform {
       calls.add(call);
       switch (call.method) {
         case 'takeShare':
-          final share = pendingShare;
-          pendingShare = null;
-          return share;
+          return shares.isEmpty ? null : shares.removeAt(0);
         case 'systemConfirmsCopy':
           return systemConfirmsCopy;
         case 'appVersion':
@@ -95,7 +93,7 @@ class FakePlatform {
 
   final WidgetTester tester;
   final List<MethodCall> calls = [];
-  Map<String, String?>? pendingShare;
+  final List<Map<String, String?>> shares = [];
   String? clipboard;
   bool systemConfirmsCopy = false;
   Uint8List? exported;
@@ -105,7 +103,7 @@ class FakePlatform {
       calls.where((call) => call.method == method);
 
   Future<void> share(String text, {String? subject}) async {
-    pendingShare = {'text': text, 'subject': subject};
+    shares.add({'text': text, 'subject': subject});
     await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
       channel.name,
       const StandardMethodCodec().encodeMethodCall(
@@ -132,6 +130,7 @@ class Harness {
     List<Item> items = const [],
     Map<String, Object?> prefs = const {},
     Map<String, String?>? share,
+    List<Map<String, String?>> moreShares = const [],
     ClipDraft? draft,
   }) async {
     final inner = await memoryBox<Item>();
@@ -141,7 +140,8 @@ class Harness {
     final prefsBox = await memoryBox<dynamic>();
     await prefsBox.putAll(prefs);
     final box = FlakyBox(inner);
-    final platform = FakePlatform(tester)..pendingShare = share;
+    final platform = FakePlatform(tester)
+      ..shares.addAll([?share, ...moreShares]);
     final harness = Harness(tester, box, ClipStore(box), prefsBox, platform);
     harness.drafts.save(draft);
     await harness.launch();

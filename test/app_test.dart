@@ -127,6 +127,52 @@ void main() {
       expect(find.text('Edit clip'), findsNothing);
     });
 
+    testWidgets('a scheduled draft never outlives saving or discarding', (
+      tester,
+    ) async {
+      final app = await Harness.start(tester);
+      Future<void> leave(Future<void> Function() how) async {
+        await app.tap('New clip');
+        await tester.enterText(find.byType(EditableText).at(1), 'short lived');
+        await tester.pump(const Duration(milliseconds: 900));
+        await how();
+        for (final state in [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+        expect(app.drafts.draft, isNull);
+      }
+
+      await leave(() => tester.tap(find.text('Save')));
+      expect(app.saved, hasLength(1));
+      await leave(() async {
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(find.text('Discard'));
+      });
+      expect(app.saved, hasLength(1));
+    });
+
+    testWidgets('a draft survives a failed save', (tester) async {
+      final app = await Harness.start(tester);
+      await app.tap('New clip');
+      await app.type(1, 'keep me');
+      app.box.failing = true;
+      await app.tap('Save');
+      await tester.pump(const Duration(seconds: 1));
+      expect(app.drafts.draft?.content, 'keep me');
+      expect(app.saved, isEmpty);
+    });
+
     testWidgets('a draft survives a crash while the editor is open', (
       tester,
     ) async {
@@ -442,6 +488,52 @@ void main() {
       expect(find.text('my draft'), findsOneWidget);
     });
 
+    testWidgets('text discarded for a share cannot come back as a draft', (
+      tester,
+    ) async {
+      final app = await Harness.start(tester);
+      await app.tap('New clip');
+      await app.type(1, 'thrown away');
+      await app.platform.share('shared');
+      // So that the scheduled save falls due while the editor slides away.
+      await tester.enterText(find.byType(EditableText).at(1), 'thrown away!');
+      await tester.pump(const Duration(milliseconds: 850));
+      await tester.tap(find.text('Discard and open'));
+      expect(app.drafts.draft, isNull);
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(app.drafts.draft?.content, isNot(contains('thrown')));
+      }
+      expect(find.text('shared'), findsOneWidget);
+    });
+
+    testWidgets('shared text survives a crash before it is saved', (
+      tester,
+    ) async {
+      final app = await Harness.start(tester);
+      await app.platform.share('shared');
+      await tester.pump(const Duration(seconds: 1));
+      expect(app.saved, isEmpty);
+      await app.launch();
+      expect(find.text('shared'), findsOneWidget);
+    });
+
+    testWidgets('two shares while the app starts are both kept', (
+      tester,
+    ) async {
+      final app = await Harness.start(
+        tester,
+        share: {'text': 'first'},
+        moreShares: [
+          {'text': 'second'},
+        ],
+      );
+      await app.tap('Finish first');
+      await app.tap('Save');
+      await app.tap('Save');
+      expect(app.saved.map((i) => i.content), ['first', 'second']);
+    });
+
     testWidgets('repeated shares can replace the open one', (tester) async {
       final app = await Harness.start(tester);
       await app.platform.share('first');
@@ -487,13 +579,13 @@ void main() {
     await app.type(0, 'Asha');
     expect(
       find.textContaining(
-        'Hi Asha, order Order id. Bye Asha',
+        'Hi Asha, order Order ID. Bye Asha',
         findRichText: true,
       ),
       findsOneWidget,
     );
     await app.tap('Copy');
-    expect(find.textContaining('Not filled in: Order id'), findsOneWidget);
+    expect(find.textContaining('Not filled in: Order ID'), findsOneWidget);
     await app.tap('Fill in');
     expect(app.platform.clipboard, isNull);
     await app.type(1, '42');
@@ -918,6 +1010,25 @@ void main() {
       expect(find.byTooltip('Show as list'), findsOneWidget); // Still chosen.
       expect(app.prefsBox.get('grid'), isTrue);
     });
+
+    for (final width in [320.0, 360.0, 411.0]) {
+      testWidgets('editor buttons are not cut off at ${width.round()} dp', (
+        tester,
+      ) async {
+        usePhone(tester, Size(width, 740));
+        final app = await Harness.start(
+          tester,
+          items: [clip(1, 'R', 'Hi {{name}}, ${'text ' * 30}')],
+        );
+        await app.tap('R');
+        await app.tap('Template');
+        final share = find.byTooltip('Share text');
+        final room = tester.getRect(
+          find.ancestor(of: share, matching: find.byType(Scrollable)).first,
+        );
+        expect(tester.getRect(share).right, lessThanOrEqualTo(room.right));
+      });
+    }
 
     testWidgets('template fields keep the focus when the keyboard opens', (
       tester,

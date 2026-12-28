@@ -116,6 +116,7 @@ class ClipEditorPageState extends State<ClipEditorPage>
     _content.addListener(_onTextChanged);
     WidgetsBinding.instance.addObserver(this);
     if (widget.isIncomingShare) {
+      _scheduleDraft();
       WidgetsBinding.instance.addPostFrameCallback((_) => _checkIncoming());
     }
   }
@@ -154,11 +155,23 @@ class ClipEditorPageState extends State<ClipEditorPage>
     );
   }
 
-  void _onTextChanged() {
-    // Leaving the app saves the draft at once; this covers a crash or an app
-    // update while the editor is on screen.
+  /// Leaving the app saves the draft at once; this covers a crash or an app
+  /// update while the editor is on screen.
+  void _scheduleDraft() {
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(seconds: 1), _saveDraft);
+  }
+
+  /// Gives up this editor's content. From here on nothing, including a save
+  /// already scheduled, can write the draft again.
+  void dropDraft() {
+    _closing = true;
+    _draftTimer?.cancel();
+    widget.prefs.saveDraft(null);
+  }
+
+  void _onTextChanged() {
+    _scheduleDraft();
     final typeBefore = _type;
     _detectType();
     final dirty = isDirty;
@@ -197,8 +210,7 @@ class ClipEditorPageState extends State<ClipEditorPage>
   }
 
   void _close([EditorResult? result]) {
-    _closing = true;
-    widget.prefs.saveDraft(null);
+    dropDraft();
     Navigator.of(context).pop(result);
   }
 
@@ -297,7 +309,10 @@ class ClipEditorPageState extends State<ClipEditorPage>
         );
       }
     } finally {
-      if (mounted && !_closing) setState(() => _saving = false);
+      if (mounted && !_closing) {
+        setState(() => _saving = false);
+        _scheduleDraft(); // Skipped while saving.
+      }
     }
   }
 
@@ -664,8 +679,18 @@ class ClipEditorPageState extends State<ClipEditorPage>
 
   Widget _buildToolbar(BuildContext context) {
     final theme = Theme.of(context);
+    // The count gives way first, so the buttons are never cut off.
+    final width =
+        MediaQuery.sizeOf(context).width /
+        MediaQuery.textScalerOf(context).scale(1);
+    final showCount = width >= (_type == ClipType.template ? 400 : 300);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.l, 0),
+      padding: EdgeInsets.fromLTRB(
+        Space.xs,
+        0,
+        showCount ? Space.l : Space.xs,
+        0,
+      ),
       child: Row(
         children: [
           Expanded(
@@ -712,17 +737,19 @@ class ClipEditorPageState extends State<ClipEditorPage>
               ),
             ),
           ),
-          const SizedBox(width: 8),
-          ValueListenableBuilder(
-            valueListenable: _content,
-            builder: (context, value, _) => value.text.isEmpty
-                ? const SizedBox.shrink()
-                : Text(
-                    '${value.text.length} chars',
-                    semanticsLabel: '${value.text.length} characters',
-                    style: theme.textTheme.bodySmall,
-                  ),
-          ),
+          if (showCount) ...[
+            const SizedBox(width: 8),
+            ValueListenableBuilder(
+              valueListenable: _content,
+              builder: (context, value, _) => value.text.isEmpty
+                  ? const SizedBox.shrink()
+                  : Text(
+                      '${value.text.length} chars',
+                      semanticsLabel: '${value.text.length} characters',
+                      style: theme.textTheme.bodySmall,
+                    ),
+            ),
+          ],
         ],
       ),
     );

@@ -34,7 +34,7 @@ class PlatformBridge {
 
   VoidCallback? onShareReceived;
 
-  /// Returns the pending share once; later calls return null.
+  /// Returns each waiting share once, oldest first, then null.
   Future<SharedText?> takeSharedText() async {
     try {
       final data = await _channel.invokeMapMethod<String, Object?>('takeShare');

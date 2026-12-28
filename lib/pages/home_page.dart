@@ -152,13 +152,17 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _receiveShare() async {
-    final shared = await widget.platform.takeSharedText();
-    if (shared == null || !mounted) return;
-    if (shared.text == null) {
-      showError(context, shared.error ?? 'There was no text to save.');
-      return;
+    // More than one can arrive while the app is still starting.
+    while (true) {
+      final shared = await widget.platform.takeSharedText();
+      if (!mounted) return;
+      if (shared == null) break;
+      if (shared.text == null) {
+        showError(context, shared.error ?? 'There was no text to save.');
+      } else {
+        _shares.add(shared);
+      }
     }
-    _shares.add(shared);
     await _openNextShare();
   }
 
@@ -186,9 +190,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             destructive: true,
           );
           if (!replace || !mounted) return; // Resumes when the editor closes.
-          widget.prefs.saveDraft(null);
         }
         if (!mounted) return;
+        _editor?.currentState?.dropDraft();
         final open = _editor == null ? null : _editorRoute;
         if (open != null && open.isActive) {
           // Only the editor and its dialogs: a half-filled template may be
@@ -438,7 +442,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         if (view.others.isNotEmpty)
                           ..._section(
                             view.pinned.isNotEmpty
-                                ? 'Others'
+                                ? _query.trim().isEmpty
+                                      ? 'More clips'
+                                      : 'More results'
                                 : _query.trim().isNotEmpty
                                 ? 'Results'
                                 : _filter == ClipFilter.all

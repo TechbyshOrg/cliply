@@ -59,7 +59,26 @@ void main() {
     });
 
     test('field labels are readable', () {
-      expect(ClipTemplate.fieldLabel('order_id'), 'Order id');
+      const labels = {
+        'name': 'Name',
+        'order_id': 'Order ID',
+        'orderId': 'Order ID',
+        'orderID': 'Order ID',
+        'website url': 'Website URL',
+        'api_key_ids': 'API key IDs',
+        'iPhone model': 'IPhone model',
+        'video': 'Video', // Not “vIDeo”.
+        'follow-up_date': 'Follow-up date',
+        'പേര്': 'പേര്',
+        '_': '_',
+      };
+      labels.forEach(
+        (name, label) => expect(ClipTemplate.fieldLabel(name), label),
+      );
+      // Display only: the source and its names stay as written.
+      final template = ClipTemplate.parse('#{{order_id}}');
+      expect(template.placeholders, ['order_id']);
+      expect(template.render({}), '#{{order_id}}');
     });
   });
 

@@ -72,10 +72,36 @@ class ClipTemplate {
       .map((s) => s.name == null ? s.text : values[s.name] ?? s.text)
       .join();
 
-  /// `order_id` -> `Order id`, for form labels.
+  /// `order_id` and `orderId` -> `Order ID`, for display only: the name in the
+  /// template is never changed.
   static String fieldLabel(String name) {
-    final words = name.replaceAll('_', ' ').trim();
+    final words = name
+        .replaceAllMapped(
+          _camelCase,
+          (m) => '${m[1]} ${m[2] ?? m[3]!.toLowerCase()}',
+        )
+        .split(RegExp('[_ ]+'))
+        .where((word) => word.isNotEmpty)
+        .map((word) => _abbreviations[word.toLowerCase()] ?? word)
+        .join(' ');
     if (words.isEmpty) return name;
     return words[0].toUpperCase() + words.substring(1);
   }
+
+  // Two lowercase letters first, so names such as `iPhone` stay whole.
+  static final RegExp _camelCase = RegExp(
+    r'([a-z]{2})(?:([A-Z]{2,})\b|([A-Z][a-z]))',
+  );
+
+  // Only ones that are not also everyday words.
+  static final Map<String, String> _abbreviations = {
+    for (final word in const [
+      'AI', 'API', 'CEO', 'CSS', 'CSV', 'ETA', 'FAQ', 'GST', 'HTML', 'HTTP', //
+      'HTTPS', 'ID', 'IP', 'JSON', 'OTP', 'PDF', 'QR', 'SKU', 'SMS', 'SQL', //
+      'UI', 'URL', 'USB', 'UTC', 'VAT', 'VPN',
+    ])
+      word.toLowerCase(): word,
+    'ids': 'IDs',
+    'urls': 'URLs',
+  };
 }
