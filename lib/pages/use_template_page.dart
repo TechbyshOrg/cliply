@@ -253,60 +253,63 @@ class _UseTemplatePageState extends State<UseTemplatePage> {
         style: theme.textTheme.bodyMedium,
       );
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (index, name) in names.indexed)
-          Padding(
-            padding: const EdgeInsets.only(bottom: Space.m),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Read out with the field itself, below.
-                ExcludeSemantics(
-                  child: GestureDetector(
-                    onTap: _focus[name]!.requestFocus,
-                    child: Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Text(
-                        ClipTemplate.fieldLabel(name),
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+    // Without a group, Next skips fields scrolled out of view and lands on Share.
+    return FocusTraversalGroup(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (index, name) in names.indexed)
+            Padding(
+              padding: const EdgeInsets.only(bottom: Space.m),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Read out with the field itself, below.
+                  ExcludeSemantics(
+                    child: GestureDetector(
+                      onTap: _focus[name]!.requestFocus,
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(
+                          ClipTemplate.fieldLabel(name),
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                Semantics(
-                  label: ClipTemplate.fieldLabel(name),
-                  child: TextField(
-                    controller: _values[name],
-                    focusNode: _focus[name],
-                    autofocus: index == 0,
-                    minLines: 1,
-                    maxLines: 4,
-                    keyboardType: TextInputType.text,
-                    textCapitalization: TextCapitalization.sentences,
-                    // Leaves room for the label above when scrolled to.
-                    scrollPadding: const EdgeInsets.fromLTRB(20, 32, 20, 20),
-                    textInputAction: index == names.length - 1
-                        ? TextInputAction.done
-                        : TextInputAction.next,
-                    decoration: InputDecoration(
-                      fillColor: theme.colorScheme.surface,
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(Corner.control),
-                        borderSide: BorderSide(
-                          color: theme.colorScheme.outlineVariant,
+                  Semantics(
+                    label: ClipTemplate.fieldLabel(name),
+                    child: TextField(
+                      controller: _values[name],
+                      focusNode: _focus[name],
+                      autofocus: index == 0,
+                      minLines: 1,
+                      maxLines: 4,
+                      keyboardType: TextInputType.text,
+                      textCapitalization: TextCapitalization.sentences,
+                      // Leaves room for the label above when scrolled to.
+                      scrollPadding: const EdgeInsets.fromLTRB(20, 32, 20, 20),
+                      textInputAction: index == names.length - 1
+                          ? TextInputAction.done
+                          : TextInputAction.next,
+                      decoration: InputDecoration(
+                        fillColor: theme.colorScheme.surface,
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(Corner.control),
+                          borderSide: BorderSide(
+                            color: theme.colorScheme.outlineVariant,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 

@@ -952,6 +952,34 @@ void main() {
       expect(find.text('New clip').hitTestable(), findsOneWidget);
     });
 
+    testWidgets('Next reaches every template field, even one out of view', (
+      tester,
+    ) async {
+      usePhone(tester);
+      final app = await Harness.start(
+        tester,
+        items: [
+          clip(1, 'Booking', '{{a}} {{b}} {{c}} {{d}} {{e}}', type: 'template'),
+        ],
+      );
+      await app.tap('Use');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      for (final value in ['1', '2', '3', '4', '5']) {
+        // Types into whichever field has the keyboard, as a person would.
+        tester.testTextInput.enterText(value);
+        await tester.pump();
+        if (value == '5') break;
+        await tester.testTextInput.receiveAction(TextInputAction.next);
+        await tester.pumpAndSettle();
+      }
+      final fields = tester.widgetList<TextField>(find.byType(TextField));
+      expect(
+        [for (final field in fields) field.controller!.text],
+        ['1', '2', '3', '4', '5'],
+      );
+    });
+
     testWidgets('every filter is visible or named in the menu', (tester) async {
       usePhone(tester);
       final app = await Harness.start(
