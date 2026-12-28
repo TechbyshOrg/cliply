@@ -1,16 +1,40 @@
-# copy_paste
+# Cliply
 
-A new Flutter project.
+A small, offline Android app for saving text you use often and copying it back
+with one tap. No accounts, ads, analytics or permissions.
 
-## Getting Started
+## Development
 
-This project is a starting point for a Flutter application.
+Flutter 3.44.8 (the version CI uses).
 
-A few resources to get you started if this is your first Flutter project:
+```sh
+flutter pub get --enforce-lockfile
+flutter analyze
+flutter test
+```
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+Build a review copy that installs next to the Play Store app, with its own data
+and debug signing:
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```sh
+flutter build apk --release -P cliplyPreview=true
+```
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `lib/data` | Clip storage, preferences, backup format |
+| `lib/logic` | Templates, search and sort, labels, link checks (no UI) |
+| `lib/pages`, `lib/widgets` | Screens and shared widgets |
+| `lib/platform`, `MainActivity.kt` | Android share sheet, browser and file picker |
+
+Rules worth knowing before changing things:
+
+- Clips are Hive records (`lib/models/item.dart`). Never renumber or reuse a
+  `HiveField`, and keep the stored type key `note`.
+- The activity must stay `singleTask`. A second instance would open the
+  database twice.
+- Release tags must match the version in `pubspec.yaml`.
+
+Inter is bundled under the SIL Open Font License (`assets/fonts/Inter-OFL.txt`).
