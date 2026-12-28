@@ -3,22 +3,23 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 /// Shows a short message, replacing whatever is currently on screen.
-void showMessage(
+ScaffoldFeatureController<SnackBar, SnackBarClosedReason> showMessage(
   BuildContext context,
   String text, {
   SnackBarAction? action,
   Duration duration = const Duration(seconds: 2),
 }) {
-  ScaffoldMessenger.of(context)
-    ..removeCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        content: Text(text),
-        action: action,
-        duration: duration,
-        persist: false,
-      ),
-    );
+  final messenger = ScaffoldMessenger.of(context)..removeCurrentSnackBar();
+  return messenger.showSnackBar(
+    SnackBar(
+      content: Text(text),
+      action: action,
+      duration: duration,
+      persist: false,
+      // A bar as wide as a tablet is hard to read and to reach.
+      width: MediaQuery.sizeOf(context).width >= 600 ? 520 : null,
+    ),
+  );
 }
 
 void showError(BuildContext context, String text) =>

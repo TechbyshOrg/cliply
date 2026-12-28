@@ -1,3 +1,5 @@
+import 'dart:ui' show TextRange;
+
 /// A piece of a template: literal text, or a placeholder named [name].
 class TemplateSegment {
   const TemplateSegment.literal(this.text) : name = null;
@@ -59,6 +61,11 @@ class ClipTemplate {
   static bool isValidName(String name) => _nameOnly.hasMatch(name.trim());
 
   static bool hasPlaceholders(String source) => _placeholder.hasMatch(source);
+
+  /// Where the valid placeholders are, for highlighting.
+  static Iterable<TextRange> fieldRanges(String source) => _placeholder
+      .allMatches(source)
+      .map((match) => TextRange(start: match.start, end: match.end));
 
   /// Substitutes in a single pass, so braces inside a value are never expanded.
   String render(Map<String, String> values) => segments

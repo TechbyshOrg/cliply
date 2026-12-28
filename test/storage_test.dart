@@ -3,7 +3,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cliply/data/backup.dart';
+import 'package:cliply/data/app_prefs.dart';
 import 'package:cliply/data/clip_store.dart';
+import 'package:cliply/data/draft_store.dart';
 import 'package:cliply/models/item.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
@@ -184,6 +186,59 @@ void main() {
       expect(copy.readAsBytesSync(), damaged);
     },
   );
+
+  group('unfinished draft', () {
+    const draft = ClipDraft(
+      title: 'T',
+      content: 'private words മലയാളം',
+      type: 'code',
+      isPinned: true,
+      isFavorite: false,
+      clipKey: 3,
+    );
+
+    test('has its own file and never enters the preferences', () async {
+      (await AppPrefs.open(dir.path)).saveDraft(draft);
+      final restored = DraftStore.inDirectory(dir.path).draft!;
+      expect(restored.toMap(), draft.toMap());
+      expect(Hive.box<dynamic>(AppPrefs.boxName).isEmpty, isTrue);
+      DraftStore.inDirectory(dir.path).save(null);
+      expect(DraftStore.inDirectory(dir.path).draft, isNull);
+    });
+
+    test('moves out of the preferences, leaving no trace there', () async {
+      final box = await Hive.openBox<dynamic>(AppPrefs.boxName);
+      await box.putAll({'theme': 'dark', 'draft': draft.toMap()});
+      await box.close();
+
+      final prefs = await AppPrefs.open(dir.path);
+      expect(prefs.draft!.content, draft.content);
+      expect(prefs.themeMode.name, 'dark');
+      await Hive.close();
+      final file = dir.listSync().whereType<File>().firstWhere(
+        (f) => f.path.toLowerCase().endsWith('settingsbox.hive'),
+      );
+      expect(
+        utf8.decode(file.readAsBytesSync(), allowMalformed: true),
+        isNot(contains('private words')),
+      );
+    });
+
+    test('a damaged file is ignored', () {
+      File('${dir.path}/${DraftStore.fileName}').writeAsStringSync('{"con');
+      expect(DraftStore.inDirectory(dir.path).draft, isNull);
+    });
+
+    test('is excluded from every kind of Android backup', () {
+      const xml = 'android/app/src/main/res/xml';
+      final rule =
+          '<exclude domain="root" path="app_flutter/${DraftStore.fileName}" />';
+      int count(String name) =>
+          rule.allMatches(File('$xml/$name.xml').readAsStringSync()).length;
+      expect(count('backup_rules'), 1);
+      expect(count('data_extraction_rules'), 2); // Cloud and device transfer.
+    });
+  });
 
   group('backup', () {
     final now = DateTime(2026, 12, 28, 9);

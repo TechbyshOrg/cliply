@@ -24,7 +24,7 @@ Future<void> main() async {
   try {
     directory = (await getApplicationDocumentsDirectory()).path;
     Hive.init(directory);
-    final opening = AppPrefs.open();
+    final opening = AppPrefs.open(directory);
     store = await ClipStore.open();
     prefs = await opening;
   } catch (_) {
@@ -70,6 +70,12 @@ class _CliplyAppState extends State<CliplyApp> {
       builder: (context, home) => MaterialApp(
         debugShowCheckedModeBanner: false,
         title: 'Cliply',
+        color: AppTheme.brandViolet,
+        builder: (context, child) => _SystemAppearance(
+          mode: widget.prefs.themeMode,
+          platform: widget.platform,
+          child: child!,
+        ),
         theme: AppTheme.light,
         darkTheme: AppTheme.dark,
         themeMode: widget.prefs.themeMode,
@@ -85,6 +91,58 @@ class _CliplyAppState extends State<CliplyApp> {
               prefs: widget.prefs,
               platform: widget.platform,
             ),
+    );
+  }
+}
+
+/// Keeps Android's own surfaces in step with the theme on screen.
+class _SystemAppearance extends StatefulWidget {
+  const _SystemAppearance({
+    required this.mode,
+    required this.platform,
+    required this.child,
+  });
+
+  final ThemeMode mode;
+  final PlatformBridge platform;
+  final Widget child;
+
+  @override
+  State<_SystemAppearance> createState() => _SystemAppearanceState();
+}
+
+class _SystemAppearanceState extends State<_SystemAppearance> {
+  (ThemeMode, bool)? _applied;
+
+  @override
+  Widget build(BuildContext context) {
+    // The target theme, not the frames in between while it fades.
+    final dark = switch (widget.mode) {
+      ThemeMode.light => false,
+      ThemeMode.dark => true,
+      ThemeMode.system =>
+        MediaQuery.platformBrightnessOf(context) == Brightness.dark,
+    };
+    if (_applied != (widget.mode, dark)) {
+      _applied = (widget.mode, dark);
+      // After the frame, so it never delays the first one.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        widget.platform.applyAppearance(
+          mode: widget.mode,
+          dark: dark,
+          background:
+              (dark ? AppTheme.dark : AppTheme.light).scaffoldBackgroundColor,
+        );
+      });
+    }
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // Status bar only; `applyAppearance` handles the navigation bar.
+      value: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+        statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+      ),
+      child: widget.child,
     );
   }
 }

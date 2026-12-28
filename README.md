@@ -35,6 +35,10 @@ Rules worth knowing before changing things:
   `HiveField`, and keep the stored type key `note`.
 - The activity must stay `singleTask`. A second instance would open the
   database twice.
+- The unsaved draft lives in its own file, `draft.json`, so that the Android
+  backup rules in `res/xml` can leave it out. Rename it in both places.
+- The icon files come from the masters in `branding/`; don't generate them with
+  a package. `lib/widgets/cliply_logo.dart` draws the same mark in the app.
 - Release tags must match the version in `pubspec.yaml`.
 
 Inter is bundled under the SIL Open Font License (`assets/fonts/Inter-OFL.txt`).

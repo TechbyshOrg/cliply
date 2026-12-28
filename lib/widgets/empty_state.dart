@@ -1,15 +1,18 @@
+import 'package:cliply/theme/app_theme.dart';
+import 'package:cliply/widgets/cliply_logo.dart';
 import 'package:flutter/material.dart';
 
 class EmptyState extends StatelessWidget {
   const EmptyState({
     super.key,
-    required this.icon,
+    this.icon,
     required this.title,
     required this.description,
     this.actions = const [],
   });
 
-  final IconData icon;
+  /// Null shows the Cliply mark.
+  final IconData? icon;
   final String title;
   final String description;
   final List<Widget> actions;
@@ -25,19 +28,13 @@ class EmptyState extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primaryContainer,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  icon,
-                  size: 32,
-                  color: theme.colorScheme.onPrimaryContainer,
-                ),
-              ),
-              const SizedBox(height: 20),
+              // The brand mark only greets an empty app; elsewhere a plain icon
+              // says what is missing.
+              if (icon == null)
+                const CliplyLogo(height: 64)
+              else
+                Icon(icon, size: 36, color: theme.colorScheme.outline),
+              const SizedBox(height: Space.l),
               Text(
                 title,
                 textAlign: TextAlign.center,

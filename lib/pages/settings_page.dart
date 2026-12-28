@@ -3,6 +3,8 @@ import 'package:cliply/data/backup.dart';
 import 'package:cliply/data/clip_store.dart';
 import 'package:cliply/logic/clip_query.dart';
 import 'package:cliply/platform/platform_bridge.dart';
+import 'package:cliply/theme/app_theme.dart';
+import 'package:cliply/widgets/cliply_logo.dart';
 import 'package:cliply/widgets/feedback.dart';
 import 'package:cliply/widgets/option_sheet.dart';
 import 'package:flutter/foundation.dart';
@@ -203,12 +205,12 @@ class _SettingsPageState extends State<SettingsPage> {
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 760),
+            constraints: const BoxConstraints(maxWidth: Space.readable),
             child: ListenableBuilder(
               listenable: Listenable.merge([store, prefs]),
               builder: (context, _) => ListView(
                 children: [
-                  const _Heading('Display'),
+                  const _Heading('Appearance'),
                   ListTile(
                     leading: const Icon(Icons.contrast_rounded),
                     title: const Text('Theme'),
@@ -222,13 +224,12 @@ class _SettingsPageState extends State<SettingsPage> {
                     onTap: _chooseLayout,
                   ),
                   ListTile(
-                    leading: const Icon(Icons.sort_rounded),
-                    title: const Text('Sort by'),
+                    leading: const Icon(Icons.swap_vert_rounded),
+                    title: const Text('Sorting'),
                     subtitle: Text(prefs.sort.label),
                     onTap: () => chooseSort(context, prefs),
                   ),
-                  const Divider(),
-                  const _Heading('Backup'),
+                  const _Heading('Data and backup'),
                   ListTile(
                     leading: const Icon(Icons.file_upload_outlined),
                     title: const Text('Export clips'),
@@ -249,38 +250,62 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   if (defaultTargetPlatform == TargetPlatform.android)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      // In line with the text of the rows above.
+                      padding: const EdgeInsets.fromLTRB(
+                        56,
+                        Space.xs,
+                        Space.xl,
+                        Space.m,
+                      ),
                       child: Text(
-                        'Clips are stored on this device. If Android backup is '
-                        'turned on, your device may also include them in its '
-                        'own backup.',
+                        'Your clips are stored on this device. If Android '
+                        'backup is on, it also includes saved clips and '
+                        'settings, but not unfinished drafts.',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ),
-                  const Divider(),
                   const _Heading('About'),
-                  ListTile(
-                    leading: const Icon(Icons.shield_outlined),
-                    title: const Text('Privacy policy'),
-                    trailing: const Icon(Icons.open_in_new_rounded, size: 20),
-                    onTap: () => guardPlatform(
-                      context,
-                      () => widget.platform.openLink(privacyPolicyUrl),
-                    ),
-                  ),
                   FutureBuilder(
                     future: _version,
-                    builder: (context, snapshot) => ListTile(
-                      leading: const Icon(Icons.info_outline_rounded),
-                      title: const Text('Version and licenses'),
-                      subtitle: Text(snapshot.data ?? '–'),
-                      onTap: () => showLicensePage(
-                        context: context,
-                        applicationName: 'Cliply',
-                        applicationVersion: snapshot.data,
-                      ),
+                    builder: (context, snapshot) => Column(
+                      children: [
+                        ListTile(
+                          leading: const SizedBox(
+                            width: 24,
+                            child: Center(child: CliplyLogo(height: 26)),
+                          ),
+                          title: const Text('Cliply'),
+                          subtitle: Text('Version ${snapshot.data ?? '–'}'),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.shield_outlined),
+                          title: const Text('Privacy policy'),
+                          trailing: const Icon(
+                            Icons.open_in_new_rounded,
+                            size: 18,
+                          ),
+                          onTap: () => guardPlatform(
+                            context,
+                            () => widget.platform.openLink(privacyPolicyUrl),
+                          ),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.article_outlined),
+                          title: const Text('Open-source licences'),
+                          onTap: () => showLicensePage(
+                            context: context,
+                            applicationName: 'Cliply',
+                            applicationVersion: snapshot.data,
+                            applicationIcon: const Padding(
+                              padding: EdgeInsets.all(Space.s),
+                              child: CliplyLogo(height: 48),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
+                  const SizedBox(height: Space.l),
                 ],
               ),
             ),
@@ -301,10 +326,10 @@ class _Heading extends StatelessWidget {
     return Semantics(
       header: true,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+        padding: const EdgeInsets.fromLTRB(Space.l, 20, Space.l, Space.xs),
         child: Text(
           text,
-          style: theme.textTheme.labelLarge?.copyWith(
+          style: theme.textTheme.labelMedium?.copyWith(
             color: theme.colorScheme.primary,
           ),
         ),

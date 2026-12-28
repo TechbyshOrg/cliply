@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:cliply/data/app_prefs.dart';
 import 'package:cliply/data/clip_store.dart';
+import 'package:cliply/data/draft_store.dart';
 import 'package:cliply/logic/clip_text.dart';
 import 'package:cliply/logic/template.dart';
 import 'package:cliply/models/clip_type.dart';
@@ -9,6 +12,7 @@ import 'package:cliply/theme/app_theme.dart';
 import 'package:cliply/widgets/bottom_bar.dart';
 import 'package:cliply/widgets/clip_text_controller.dart';
 import 'package:cliply/widgets/feedback.dart';
+import 'package:cliply/widgets/type_selector.dart';
 import 'package:flutter/material.dart';
 
 /// How the editor closed. A null route result means nothing was saved.
@@ -80,6 +84,8 @@ class ClipEditorPageState extends State<ClipEditorPage>
 
   bool get _isNew => widget.item == null;
 
+  Timer? _draftTimer;
+
   /// Whether closing now would lose something the user would miss.
   bool get isDirty {
     final item = widget.item;
@@ -116,6 +122,7 @@ class ClipEditorPageState extends State<ClipEditorPage>
 
   @override
   void dispose() {
+    _draftTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _title.dispose();
     _content.dispose();
@@ -126,7 +133,12 @@ class ClipEditorPageState extends State<ClipEditorPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.hidden || _closing || _saving) return;
+    if (state == AppLifecycleState.hidden) _saveDraft();
+  }
+
+  void _saveDraft() {
+    _draftTimer?.cancel();
+    if (_closing || _saving) return;
     final key = _itemKey;
     widget.prefs.saveDraft(
       isDirty
@@ -143,6 +155,10 @@ class ClipEditorPageState extends State<ClipEditorPage>
   }
 
   void _onTextChanged() {
+    // Leaving the app saves the draft at once; this covers a crash or an app
+    // update while the editor is on screen.
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(seconds: 1), _saveDraft);
     final typeBefore = _type;
     _detectType();
     final dirty = isDirty;
@@ -354,26 +370,23 @@ class ClipEditorPageState extends State<ClipEditorPage>
 
   @override
   Widget build(BuildContext context) {
+    final paper = Theme.of(context).colorScheme.surface;
     return PopScope<EditorResult>(
       canPop: !isDirty && !_saving,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _requestClose();
       },
       child: Scaffold(
+        backgroundColor: paper,
         appBar: AppBar(
+          backgroundColor: paper,
           leading: IconButton(
             tooltip: 'Close',
             icon: const Icon(Icons.close_rounded),
             onPressed: _requestClose,
           ),
           titleSpacing: 0,
-          title: Text(
-            _isNew ? 'New clip' : 'Edit clip',
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-              fontSize: 18,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
+          title: Text(_isNew ? 'New clip' : 'Edit clip'),
           actions: [
             IconButton(
               tooltip: _favorite ? 'Remove from favorites' : 'Add to favorites',
@@ -389,13 +402,17 @@ class ClipEditorPageState extends State<ClipEditorPage>
               tooltip: _pinned ? 'Unpin' : 'Pin',
               isSelected: _pinned,
               icon: const Icon(Icons.push_pin_outlined),
-              selectedIcon: const Icon(Icons.push_pin_rounded),
+              selectedIcon: Icon(
+                Icons.push_pin_rounded,
+                color: Theme.of(context).colorScheme.primary,
+              ),
               onPressed: () => setState(() => _pinned = !_pinned),
             ),
             const SizedBox(width: 4),
             FilledButton(
               style: FilledButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                minimumSize: const Size(64, 40),
+                tapTargetSize: MaterialTapTargetSize.padded,
               ),
               onPressed: _saving ? null : _save,
               child: const Text('Save'),
@@ -407,121 +424,157 @@ class ClipEditorPageState extends State<ClipEditorPage>
           child: Align(
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
+              constraints: const BoxConstraints(
+                maxWidth: Space.readable + 2 * Space.l,
+              ),
               child: _buildFields(context),
             ),
           ),
         ),
-        bottomNavigationBar: BottomBar(child: _buildToolbar(context)),
+        bottomNavigationBar: BottomBar(
+          color: paper,
+          child: _buildToolbar(context),
+        ),
       ),
     );
   }
 
   Widget _buildFields(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final isCode = _type == ClipType.code;
-    _content.expandTabs = isCode;
+    _content
+      ..expandTabs = isCode
+      ..fieldStyle = _type == ClipType.template
+          ? TextStyle(
+              color: scheme.onPrimaryContainer,
+              backgroundColor: scheme.primaryContainer,
+            )
+          : null;
     final isProse = _isProse(_type);
-    // Not a lazy list: the text field must exist (and keep focus) even when a
-    // short landscape screen leaves it below the fold.
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            spacing: 6,
-            children: [
-              for (final type in ClipType.values)
-                ChoiceChip(
-                  avatar: Icon(
-                    type.icon,
-                    size: 18,
-                    color: type == _type
-                        ? theme.colorScheme.onPrimary
-                        : AppTheme.typeColor(context, type),
+    const plain = InputDecoration(
+      filled: false,
+      isDense: true,
+      contentPadding: EdgeInsets.symmetric(vertical: Space.s),
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+      errorBorder: InputBorder.none,
+      focusedErrorBorder: InputBorder.none,
+    );
+    // The page itself is the writing area: everything below the last line
+    // belongs to the content field too.
+    return LayoutBuilder(
+      builder: (context, constraints) => GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: _focusEnd,
+        // Not a lazy list: the text field must exist (and keep focus) even when
+        // a short landscape screen leaves it below the fold.
+        child: SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                Space.l,
+                Space.xs,
+                Space.l,
+                Space.xl,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TypeSelector(selected: _type, onChanged: _chooseType),
+                  ValueListenableBuilder(
+                    valueListenable: _content,
+                    builder: (context, value, _) =>
+                        _buildHint(context, value.text),
                   ),
-                  labelPadding: const EdgeInsets.only(left: 2, right: 6),
-                  label: Text(type.label),
-                  selected: type == _type,
-                  onSelected: (_) => _chooseType(type),
-                  labelStyle: TextStyle(
-                    fontWeight: FontWeight.w500,
-                    color: type == _type
-                        ? theme.colorScheme.onPrimary
-                        : theme.colorScheme.onSurface,
+                  const SizedBox(height: Space.s),
+                  TextField(
+                    controller: _title,
+                    focusNode: _titleFocus,
+                    textCapitalization: TextCapitalization.sentences,
+                    textInputAction: TextInputAction.next,
+                    onSubmitted: (_) => _contentFocus.requestFocus(),
+                    style: theme.textTheme.titleMedium,
+                    decoration: plain.copyWith(hintText: 'Title (optional)'),
                   ),
-                ),
-            ],
-          ),
-          ValueListenableBuilder(
-            valueListenable: _content,
-            builder: (context, value, _) => _buildHint(context, value.text),
-          ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _title,
-            focusNode: _titleFocus,
-            textCapitalization: TextCapitalization.sentences,
-            textInputAction: TextInputAction.next,
-            onSubmitted: (_) => _contentFocus.requestFocus(),
-            style: theme.textTheme.titleMedium,
-            decoration: const InputDecoration(hintText: 'Title (optional)'),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _content,
-            focusNode: _contentFocus,
-            autofocus: _isNew && widget.draft == null,
-            minLines: 6,
-            maxLines: null,
-            keyboardType: TextInputType.multiline,
-            textCapitalization: isProse
-                ? TextCapitalization.sentences
-                : TextCapitalization.none,
-            autocorrect: isProse,
-            enableSuggestions: isProse,
-            smartDashesType: isProse
-                ? SmartDashesType.enabled
-                : SmartDashesType.disabled,
-            smartQuotesType: isProse
-                ? SmartQuotesType.enabled
-                : SmartQuotesType.disabled,
-            style: isCode
-                ? AppTheme.mono.copyWith(
-                    fontSize: 14,
-                    height: 1.5,
-                    color: theme.colorScheme.onSurface,
-                  )
-                : theme.textTheme.bodyLarge,
-            decoration: InputDecoration(
-              hintText: switch (_type) {
-                ClipType.text => 'Type or paste something to reuse',
-                ClipType.link => 'https://',
-                ClipType.code => 'Paste code or a command',
-                ClipType.template => 'Hi {{name}}, …',
-              },
-              errorText: _contentError,
+                  TextField(
+                    controller: _content,
+                    focusNode: _contentFocus,
+                    autofocus: _isNew && widget.draft == null,
+                    maxLines: null,
+                    keyboardType: TextInputType.multiline,
+                    textCapitalization: isProse
+                        ? TextCapitalization.sentences
+                        : TextCapitalization.none,
+                    autocorrect: isProse,
+                    enableSuggestions: isProse,
+                    smartDashesType: isProse
+                        ? SmartDashesType.enabled
+                        : SmartDashesType.disabled,
+                    smartQuotesType: isProse
+                        ? SmartQuotesType.enabled
+                        : SmartQuotesType.disabled,
+                    style: isCode
+                        ? AppTheme.mono.copyWith(
+                            fontSize: 14,
+                            height: 1.55,
+                            color: scheme.onSurface,
+                          )
+                        : theme.textTheme.bodyLarge,
+                    decoration: plain.copyWith(
+                      hintText: switch (_type) {
+                        ClipType.text => 'Type or paste something to reuse',
+                        ClipType.link => 'https://',
+                        ClipType.code => 'Paste code or a command',
+                        ClipType.template => 'Hi {{name}}, …',
+                      },
+                      errorText: _contentError,
+                      errorStyle: theme.textTheme.bodyMedium?.copyWith(
+                        color: scheme.error,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ],
+        ),
       ),
     );
   }
 
-  /// One line of guidance for the current type and content.
+  void _focusEnd() {
+    if (_contentFocus.hasFocus) return;
+    _content.selection = TextSelection.collapsed(offset: _content.text.length);
+    _contentFocus.requestFocus();
+  }
+
+  /// Guidance for the current type and content.
   Widget _buildHint(BuildContext context, String content) {
     final theme = Theme.of(context);
     Widget hint(String text, {String? action, VoidCallback? onAction}) =>
         Padding(
-          padding: const EdgeInsets.only(top: 4),
+          padding: const EdgeInsets.only(top: Space.s),
           child: Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 4,
+            spacing: Space.xs,
             children: [
-              Text(text, style: theme.textTheme.bodySmall),
+              Text(
+                text,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
               if (action != null)
-                TextButton(onPressed: onAction, child: Text(action)),
+                TextButton(
+                  style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                  onPressed: onAction,
+                  child: Text(action),
+                ),
             ],
           ),
         );
@@ -531,23 +584,60 @@ class ClipEditorPageState extends State<ClipEditorPage>
       case ClipType.template:
         if (content.trim().isEmpty) {
           return hint(
-            'Put {{double braces}} around the parts that change. You fill them '
-            'in each time you use the template.',
+            'A message with blanks. Write it once, then fill in the {{fields}} '
+            'each time you use it.',
             action: 'Try an example',
             onAction: () => _insert(_example),
           );
         }
         final template = ClipTemplate.parse(content);
-        if (template.hasMalformed) {
-          return hint(
-            'Some {{ }} aren’t valid fields and will stay as plain text. '
-            'Field names can use letters, numbers and spaces.',
-          );
-        }
-        if (template.placeholders.isEmpty) {
+        if (template.placeholders.isEmpty && !template.hasMalformed) {
           return hint('No fields yet. Use “Add field” below to insert one.');
         }
-        return hint('Fields: ${template.placeholders.join(', ')}');
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (template.placeholders.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: Space.m),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      template.placeholders.length == 1
+                          ? '1 field'
+                          : '${template.placeholders.length} fields',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    for (final name in template.placeholders)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: Space.s,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.primaryContainer,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          ClipTemplate.fieldLabel(name),
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onPrimaryContainer,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            if (template.hasMalformed)
+              hint(
+                'Some {{ }} aren’t valid fields and will stay as plain text. '
+                'Field names can use letters, numbers and spaces.',
+              ),
+          ],
+        );
       case ClipType.link:
         if (content.trim().isNotEmpty && parseWebLink(content) == null) {
           return hint(
@@ -575,7 +665,7 @@ class ClipEditorPageState extends State<ClipEditorPage>
   Widget _buildToolbar(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 4, 16, 4),
+      padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.l, 0),
       child: Row(
         children: [
           Expanded(
@@ -625,11 +715,13 @@ class ClipEditorPageState extends State<ClipEditorPage>
           const SizedBox(width: 8),
           ValueListenableBuilder(
             valueListenable: _content,
-            builder: (context, value, _) => Text(
-              '${value.text.length}',
-              semanticsLabel: '${value.text.length} characters',
-              style: theme.textTheme.bodySmall,
-            ),
+            builder: (context, value, _) => value.text.isEmpty
+                ? const SizedBox.shrink()
+                : Text(
+                    '${value.text.length} chars',
+                    semanticsLabel: '${value.text.length} characters',
+                    style: theme.textTheme.bodySmall,
+                  ),
           ),
         ],
       ),

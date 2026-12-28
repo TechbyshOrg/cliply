@@ -1,12 +1,16 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:cliply/data/app_prefs.dart';
 import 'package:cliply/data/backup.dart';
+import 'package:cliply/data/draft_store.dart';
 import 'package:cliply/main.dart';
 import 'package:cliply/platform/platform_bridge.dart';
 import 'package:cliply/widgets/clip_card.dart';
 import 'package:cliply/widgets/clip_text_controller.dart';
+import 'package:cliply/widgets/type_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support.dart';
@@ -16,10 +20,10 @@ void main() {
     tester,
   ) async {
     final app = await Harness.start(tester);
-    expect(find.byType(FloatingActionButton), findsNothing);
+    expect(find.text('New clip'), findsOneWidget); // No second button below.
     await app.tap('New clip');
     // Fields start right under the app bar, not centred on the screen.
-    expect(tester.getTopLeft(find.byType(ChoiceChip).first).dy, lessThan(80));
+    expect(tester.getTopLeft(find.byType(TypeSelector)).dy, lessThan(80));
     await app.type(1, '  keep\n\tthis  ');
     await app.tap('Save');
     expect(app.saved.single.content, '  keep\n\tthis  ');
@@ -121,6 +125,22 @@ void main() {
       expect(app.saved.single.content, 'half finished');
       await app.launch();
       expect(find.text('Edit clip'), findsNothing);
+    });
+
+    testWidgets('a draft survives a crash while the editor is open', (
+      tester,
+    ) async {
+      final app = await Harness.start(tester);
+      await app.tap('New clip');
+      await app.type(1, 'half finished');
+      await tester.pump(const Duration(seconds: 1));
+      expect(app.drafts.draft?.content, 'half finished');
+      await app.launch();
+      expect(find.text('half finished'), findsOneWidget);
+      await app.tap('Save');
+      await tester.pump(const Duration(seconds: 2));
+      expect(app.drafts.draft, isNull);
+      expect(app.saved.single.content, 'half finished');
     });
   });
 
@@ -309,6 +329,36 @@ void main() {
     expect((span.children![1] as TextSpan).style!.letterSpacing, 18);
   });
 
+  testWidgets('fields are highlighted without disturbing the keyboard', (
+    tester,
+  ) async {
+    const field = TextStyle(color: Colors.purple);
+    final controller = ClipTextController(text: 'Hi {{name}}!')
+      ..fieldStyle = field
+      ..value = const TextEditingValue(
+        text: 'Hi {{name}}!',
+        composing: TextRange(start: 5, end: 9),
+      );
+    late TextSpan span;
+    await tester.pumpWidget(
+      Builder(
+        builder: (context) {
+          span = controller.buildTextSpan(
+            context: context,
+            withComposing: true,
+          );
+          return const SizedBox();
+        },
+      ),
+    );
+    expect(span.toPlainText(), 'Hi {{name}}!');
+    final parts = span.children!.cast<TextSpan>();
+    expect(parts.map((p) => p.text), ['Hi ', '{{', 'name', '}}', '!']);
+    expect(parts[1].style, field);
+    expect(parts[2].style!.decoration, TextDecoration.underline);
+    expect(parts[2].style!.color, Colors.purple);
+  });
+
   group('duplicates', () {
     testWidgets('can open the existing clip, save separately or cancel', (
       tester,
@@ -378,15 +428,13 @@ void main() {
     ) async {
       final app = await Harness.start(
         tester,
-        prefs: {
-          'draft': const ClipDraft(
-            title: '',
-            content: 'my draft',
-            type: 'note',
-            isPinned: false,
-            isFavorite: false,
-          ).toMap(),
-        },
+        draft: const ClipDraft(
+          title: '',
+          content: 'my draft',
+          type: 'note',
+          isPinned: false,
+          isFavorite: false,
+        ),
         share: {'text': 'shared'},
       );
       expect(find.text('You have an unsaved clip open'), findsOneWidget);
@@ -481,6 +529,110 @@ void main() {
     await app.tap('Save');
     expect(app.saved.single.content, 'Dear {{name}} {{date}}');
     expect(app.saved.single.itemType, 'template');
+  });
+
+  testWidgets('leaving a half-filled template asks first, but not once used', (
+    tester,
+  ) async {
+    final app = await Harness.start(
+      tester,
+      items: [clip(1, 'Reply', 'Hi {{name}}', type: 'template')],
+    );
+    await app.tap('Use');
+    await app.type(0, '   '); // Nothing worth keeping.
+    await app.back();
+    expect(find.text('Preview'), findsNothing);
+
+    await app.tap('Use');
+    expect(find.text('1 field left'), findsOneWidget);
+    await app.type(0, 'Asha');
+    expect(find.text('Ready to use'), findsOneWidget);
+    await app.back();
+    expect(find.text('Discard what you filled in?'), findsOneWidget);
+    await app.tap('Keep editing');
+    expect(find.text('Asha'), findsOneWidget);
+    await app.tap('Copy');
+    await app.type(0, 'Asha R'); // Changed since it was copied.
+    await app.back();
+    await app.tap('Keep editing');
+    await app.tap('Share');
+    await app.back();
+    expect(find.text('Preview'), findsNothing);
+    expect(app.prefsBox.isEmpty, isTrue);
+    expect(app.drafts.draft, isNull);
+  });
+
+  testWidgets('shares arriving over a half-filled template do not lose it', (
+    tester,
+  ) async {
+    final app = await Harness.start(
+      tester,
+      items: [clip(1, 'Reply', 'Hi {{name}}', type: 'template')],
+    );
+    await app.tap('Use');
+    await app.type(0, 'Asha');
+    await app.platform.share('first');
+    await app.platform.share('second');
+    await app.tap('Discard and open');
+    await app.tap('Save');
+    expect(app.saved.last.content, 'second');
+    expect(find.text('Asha'), findsOneWidget);
+  });
+
+  testWidgets('Undo after several deletions covers all of them', (
+    tester,
+  ) async {
+    final app = await Harness.start(
+      tester,
+      items: [clip(1, 'A', 'a'), clip(2, 'B', 'b'), clip(3, 'C', 'c')],
+    );
+    Future<void> deleteFirst() async {
+      await app.tapTooltip('More actions');
+      await app.tap('Delete');
+      await app.tap('Delete');
+    }
+
+    await deleteFirst();
+    expect(find.text('Deleted “C”'), findsOneWidget);
+    await deleteFirst();
+    expect(find.text('Deleted 2 clips'), findsOneWidget);
+    await app.tap('Undo all');
+    expect(app.saved.map((i) => i.title), unorderedEquals(['A', 'B', 'C']));
+
+    // An expired or used Undo is never carried into the next one.
+    await deleteFirst();
+    expect(find.text('Deleted “C”'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pumpAndSettle();
+    await deleteFirst();
+    expect(find.text('Deleted “B”'), findsOneWidget);
+    await app.tap('Undo');
+    expect(app.saved.map((i) => i.title), unorderedEquals(['A', 'B']));
+  });
+
+  testWidgets('tapping below the text continues writing at its end', (
+    tester,
+  ) async {
+    final app = await Harness.start(tester, items: [clip(1, 'A', 'text')]);
+    await app.tap('A');
+    await tester.tapAt(const Offset(400, 480));
+    await tester.pumpAndSettle();
+    final field = tester.widget<EditableText>(find.byType(EditableText).at(1));
+    expect(field.focusNode.hasFocus, isTrue);
+    expect(field.controller.selection.baseOffset, 4);
+  });
+
+  testWidgets('Android is told the theme on screen', (tester) async {
+    final app = await Harness.start(tester);
+    Map<Object?, Object?> last() =>
+        app.platform.named('applyAppearance').last.arguments as Map;
+    expect(last(), containsPair('mode', 'system'));
+    expect(last(), containsPair('dark', false));
+    await app.tapTooltip('Settings');
+    await app.tap('Theme');
+    await app.tap('Dark');
+    expect(last(), containsPair('mode', 'dark'));
+    expect(last(), containsPair('dark', true));
   });
 
   testWidgets('empty search explains itself and offers a way out', (
@@ -593,12 +745,31 @@ void main() {
         await tester.pumpAndSettle();
         await app.tapTooltip('Settings');
         await app.back();
-        await tester.tap(find.byType(FloatingActionButton));
-        await tester.pumpAndSettle();
+        await app.tap('New clip');
         tester.view.viewInsets = FakeViewPadding(bottom: size.height * 0.45);
         await tester.pumpAndSettle();
         await app.type(1, 'Hi {{name}}');
         expect(find.text('Save').hitTestable(), findsOneWidget);
+        await tester.ensureVisible(find.text('Make it a template'));
+        await tester.pumpAndSettle();
+        await app.tap('Make it a template');
+        await app.tap('Save');
+        tester.view.viewInsets = FakeViewPadding.zero;
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 3)); // "Clip saved" goes.
+        await tester.pumpAndSettle();
+        await app.tapTooltip('Show as grid');
+        await tester.enterText(find.byType(EditableText).first, 'Reply');
+        await tester.pumpAndSettle();
+        final use = find.byTooltip('Use template').evaluate().isEmpty
+            ? find.text('Use')
+            : find.byTooltip('Use template');
+        await tester.ensureVisible(use);
+        await tester.pumpAndSettle();
+        await app.tap(use);
+        tester.view.viewInsets = FakeViewPadding(bottom: size.height * 0.45);
+        await tester.pumpAndSettle();
+        expect(find.text('Copy').hitTestable(), findsOneWidget);
       });
     }
   });
@@ -645,5 +816,150 @@ void main() {
     );
     expect(find.text('All clips · 1000'), findsOneWidget);
     expect(find.byType(ClipCard).evaluate().length, lessThan(20));
+  });
+
+  group('on a phone', () {
+    // The default test font is far wider than the real one.
+    setUpAll(() async {
+      final bytes = File('assets/fonts/Inter.ttf').readAsBytesSync();
+      await (FontLoader(
+        'Inter',
+      )..addFont(Future.value(ByteData.sublistView(bytes)))).load();
+    });
+
+    void usePhone(WidgetTester tester, [Size size = const Size(360, 740)]) {
+      tester.view
+        ..physicalSize = size
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    final many = [
+      for (var i = 1; i <= 30; i++) clip(i, 'Clip $i', 'text\n\nmore $i'),
+    ];
+
+    testWidgets('New clip never covers a card, at any scroll position', (
+      tester,
+    ) async {
+      usePhone(tester);
+      await Harness.start(tester, items: many);
+      final list = tester.getRect(find.byType(CustomScrollView));
+      final create = tester.getRect(
+        find.ancestor(
+          of: find.text('New clip'),
+          matching: find.byWidgetPredicate((w) => w is FilledButton),
+        ),
+      );
+      expect(create.top, greaterThanOrEqualTo(list.bottom));
+      // It gives its space to the results while the keyboard is open.
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pumpAndSettle();
+      expect(find.text('New clip'), findsNothing);
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pumpAndSettle();
+      expect(find.text('New clip').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('every filter is visible or named in the menu', (tester) async {
+      usePhone(tester);
+      final app = await Harness.start(
+        tester,
+        items: [
+          clip(1, 'Words', 'a'),
+          clip(2, 'Script', 'b', type: 'code'),
+          clip(3, 'Reply', 'Hi {{name}}', type: 'template'),
+        ],
+      );
+      await app.tap('Templates');
+      expect(find.byType(ClipCard), findsOneWidget);
+      await app.tapTooltip('More filters');
+      expect(find.text('Text'), findsOneWidget);
+      expect(find.text('Recent'), findsOneWidget);
+      await app.tap('Code');
+      expect(find.text('Script'), findsOneWidget);
+      expect(find.byType(ClipCard), findsOneWidget);
+      expect(find.text('More'), findsNothing); // The button now says "Code".
+      await app.tap('All');
+      expect(find.byType(ClipCard), findsNWidgets(3));
+    });
+
+    testWidgets('Templates stays visible on the smallest phones', (
+      tester,
+    ) async {
+      usePhone(tester, const Size(320, 568));
+      await Harness.start(tester, items: many);
+      expect(find.text('Templates').hitTestable(), findsOneWidget);
+      expect(find.text('More').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('Paste starts a clip without saving it', (tester) async {
+      usePhone(tester);
+      final app = await Harness.start(tester, items: [clip(1, 'A', 'a')]);
+      app.platform.clipboard = 'https://example.com';
+      await app.tap('Paste');
+      expect(find.text('Link detected'), findsOneWidget);
+      expect(app.saved, hasLength(1));
+    });
+
+    testWidgets('grid uses one column when two would be too narrow', (
+      tester,
+    ) async {
+      usePhone(tester);
+      final app = await Harness.start(
+        tester,
+        items: many,
+        prefs: {'grid': true},
+      );
+      expect(find.byType(SliverGrid), findsOneWidget);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      await tester.pumpAndSettle();
+      expect(find.byType(SliverGrid), findsNothing);
+      expect(find.byTooltip('Show as list'), findsOneWidget); // Still chosen.
+      expect(app.prefsBox.get('grid'), isTrue);
+    });
+
+    testWidgets('template fields keep the focus when the keyboard opens', (
+      tester,
+    ) async {
+      usePhone(tester, const Size(360, 600));
+      final app = await Harness.start(
+        tester,
+        items: [clip(1, 'R', 'Hi {{name}} {{date}}', type: 'template')],
+      );
+      await app.tap('Use');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+      await tester.pumpAndSettle();
+      await tester.showKeyboard(find.byType(EditableText).first);
+      await app.type(0, 'Asha');
+      final field = tester.widget<EditableText>(
+        find.byType(EditableText).first,
+      );
+      expect(field.focusNode.hasFocus, isTrue);
+      expect(find.text('Copy').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('a landscape phone with its keyboard open shows the field', (
+      tester,
+    ) async {
+      usePhone(tester, const Size(890, 411));
+      final app = await Harness.start(
+        tester,
+        items: [clip(1, 'R', 'Hi {{name}} {{date}}', type: 'template')],
+      );
+      await app.tap('Use');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 230);
+      await tester.pumpAndSettle();
+      for (final (index, label) in ['Name', 'Date'].indexed) {
+        await tester.showKeyboard(find.byType(EditableText).at(index));
+        await app.type(index, 'Asha');
+        final field = tester.getRect(find.byType(EditableText).at(index));
+        final name = tester.getRect(find.text(label).first);
+        expect(name.top, greaterThanOrEqualTo(56), reason: '$label label');
+        expect(field.bottom, lessThanOrEqualTo(411 - 230), reason: label);
+      }
+      expect(find.text('Copy').hitTestable(), findsOneWidget);
+      expect(find.text('Share').hitTestable(), findsOneWidget);
+    });
   });
 }

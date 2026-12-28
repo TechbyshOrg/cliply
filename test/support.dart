@@ -1,5 +1,6 @@
 import 'package:cliply/data/app_prefs.dart';
 import 'package:cliply/data/clip_store.dart';
+import 'package:cliply/data/draft_store.dart';
 import 'package:cliply/main.dart';
 import 'package:cliply/models/item.dart';
 import 'package:cliply/platform/platform_bridge.dart';
@@ -124,12 +125,14 @@ class Harness {
   final ClipStore store;
   final Box<dynamic> prefsBox;
   final FakePlatform platform;
+  final DraftStore drafts = DraftStore.memory();
 
   static Future<Harness> start(
     WidgetTester tester, {
     List<Item> items = const [],
     Map<String, Object?> prefs = const {},
     Map<String, String?>? share,
+    ClipDraft? draft,
   }) async {
     final inner = await memoryBox<Item>();
     for (final item in items) {
@@ -140,6 +143,7 @@ class Harness {
     final box = FlakyBox(inner);
     final platform = FakePlatform(tester)..pendingShare = share;
     final harness = Harness(tester, box, ClipStore(box), prefsBox, platform);
+    harness.drafts.save(draft);
     await harness.launch();
     return harness;
   }
@@ -150,7 +154,7 @@ class Harness {
       CliplyApp(
         key: UniqueKey(),
         store: ClipStore(box),
-        prefs: AppPrefs(prefsBox),
+        prefs: AppPrefs(prefsBox, drafts: drafts),
         platform: PlatformBridge(),
       ),
     );

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:cliply/data/app_prefs.dart';
 import 'package:cliply/data/clip_store.dart';
+import 'package:cliply/data/draft_store.dart';
 import 'package:cliply/logic/clip_query.dart';
 import 'package:cliply/logic/clip_text.dart';
 import 'package:cliply/models/clip_type.dart';
@@ -10,11 +11,13 @@ import 'package:cliply/pages/clip_editor_page.dart';
 import 'package:cliply/pages/settings_page.dart';
 import 'package:cliply/pages/use_template_page.dart';
 import 'package:cliply/platform/platform_bridge.dart';
+import 'package:cliply/theme/app_theme.dart';
+import 'package:cliply/widgets/bottom_bar.dart';
 import 'package:cliply/widgets/clip_card.dart';
 import 'package:cliply/widgets/cliply_logo.dart';
 import 'package:cliply/widgets/empty_state.dart';
 import 'package:cliply/widgets/feedback.dart';
-import 'package:cliply/widgets/filter_chips_bar.dart';
+import 'package:cliply/widgets/filter_bar.dart';
 import 'package:flutter/material.dart';
 
 class HomePage extends StatefulWidget {
@@ -45,8 +48,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   ClipView? _view;
 
   GlobalKey<ClipEditorPageState>? _editor;
+  Route<EditorResult>? _editorRoute;
   final List<SharedText> _shares = [];
   bool _handlingShares = false;
+
+  /// Clips the message on screen can bring back, oldest first.
+  List<DeletedClip> _undoable = const [];
 
   ClipStore get _store => widget.store;
 
@@ -109,19 +116,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     FocusManager.instance.primaryFocus?.unfocus();
     final key = GlobalKey<ClipEditorPageState>();
     _editor = key;
-    final result = await Navigator.of(context).push(
-      MaterialPageRoute<EditorResult>(
-        builder: (_) => ClipEditorPage(
-          key: key,
-          store: _store,
-          prefs: widget.prefs,
-          platform: widget.platform,
-          item: item,
-          draft: draft,
-          isIncomingShare: isIncomingShare,
-        ),
+    final route = _editorRoute = MaterialPageRoute<EditorResult>(
+      builder: (_) => ClipEditorPage(
+        key: key,
+        store: _store,
+        prefs: widget.prefs,
+        platform: widget.platform,
+        item: item,
+        draft: draft,
+        isIncomingShare: isIncomingShare,
       ),
     );
+    final result = await Navigator.of(context).push(route);
     if (_editor == key) _editor = null;
     if (!mounted) return;
     final message = result?.message;
@@ -180,11 +186,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             destructive: true,
           );
           if (!replace || !mounted) return; // Resumes when the editor closes.
-          await widget.prefs.saveDraft(null);
-          if (!mounted) return;
+          widget.prefs.saveDraft(null);
         }
-        if (_editor != null && mounted) {
-          Navigator.of(context).popUntil((route) => route.isFirst);
+        if (!mounted) return;
+        final open = _editor == null ? null : _editorRoute;
+        if (open != null && open.isActive) {
+          // Only the editor and its dialogs: a half-filled template may be
+          // waiting underneath.
+          Navigator.of(context)
+            ..popUntil((route) => route == open)
+            ..pop();
         }
         final shared = _shares.removeAt(0);
         final subject = shared.subject?.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -288,16 +299,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     late final DeletedClip deleted;
     final done = await _change(() async => deleted = await _store.delete(key));
     if (!done || !mounted) return;
+    // Deleting again while Undo is on screen adds to it, so the button always
+    // covers everything its message describes.
+    final batch = _undoable = [..._undoable, deleted];
     final short = label.length > 40 ? '${safeTruncate(label, 40)}…' : label;
-    showMessage(
+    final message = showMessage(
       context,
-      'Deleted “$short”',
+      batch.length == 1 ? 'Deleted “$short”' : 'Deleted ${batch.length} clips',
       duration: const Duration(seconds: 8),
       action: SnackBarAction(
-        label: 'Undo',
-        onPressed: () => _change(() => _store.restore(deleted)),
+        label: batch.length == 1 ? 'Undo' : 'Undo all',
+        onPressed: () => _change(() async {
+          _undoable = const [];
+          for (final clip in batch.reversed) {
+            await _store.restore(clip);
+          }
+        }),
       ),
     );
+    await message.closed;
+    if (identical(_undoable, batch)) _undoable = const [];
   }
 
   // Layout
@@ -312,35 +333,49 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       search: _query,
       now: DateTime.now(),
     );
+    final size = MediaQuery.sizeOf(context);
     // On short screens (landscape phones) the search and filters scroll away.
-    final compact = MediaQuery.sizeOf(context).height < 480;
+    final compact = size.height < 480;
+    // Wide or short screens have room for "New clip" at the top. Otherwise it
+    // gets its own strip at the bottom, where it can never cover a card.
+    final createOnTop = compact || size.width >= 600;
+    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
     final header = KeyedSubtree(key: _headerKey, child: _buildHeader());
 
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 16,
+        titleSpacing: Space.l,
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const CliplyLogo(height: 26),
+            const CliplyLogo(height: 24),
             const SizedBox(width: 10),
             Flexible(
               child: Text(
                 'Cliply',
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.5,
-                ),
+                style: Theme.of(context).textTheme.titleLarge,
               ),
             ),
           ],
         ),
         actions: [
           if (!_store.isEmpty) ...[
+            if (createOnTop) ...[
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(48, 40),
+                  tapTargetSize: MaterialTapTargetSize.padded,
+                ),
+                onPressed: _openEditor,
+                icon: const Icon(Icons.add_rounded, size: 20),
+                label: const Text('New clip'),
+              ),
+              const SizedBox(width: Space.s),
+            ],
             IconButton(
               tooltip: 'Sort',
-              icon: const Icon(Icons.sort_rounded),
+              icon: const Icon(Icons.swap_vert_rounded),
               onPressed: () => chooseSort(context, prefs),
             ),
             IconButton(
@@ -366,7 +401,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
             ),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: Space.xs),
         ],
       ),
       body: SafeArea(
@@ -412,8 +447,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             view.others,
                             constraints.maxWidth,
                           ),
-                        // Keeps the last card clear of the floating button.
-                        const SliverToBoxAdapter(child: SizedBox(height: 96)),
+                        SliverToBoxAdapter(
+                          child: SizedBox(
+                            height:
+                                Space.s +
+                                (createOnTop
+                                    ? MediaQuery.viewPaddingOf(context).bottom
+                                    : 0),
+                          ),
+                        ),
                       ],
                     ],
                   ),
@@ -423,57 +465,105 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ],
         ),
       ),
-      // The empty screen has its own, more descriptive buttons.
-      floatingActionButton: _store.isEmpty
+      // The empty screen has its own, more descriptive buttons, and while
+      // searching the space is better spent on results.
+      bottomNavigationBar: _store.isEmpty || createOnTop || typing
           ? null
-          : FloatingActionButton.extended(
+          : BottomBar(child: _buildCreateBar()),
+    );
+  }
+
+  Widget _buildCreateBar() {
+    final roomy = MediaQuery.textScalerOf(context).scale(14) <= 14 * 1.3;
+    const pasteIcon = Icon(Icons.content_paste_rounded, size: 20);
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: Space.l,
+        vertical: Space.s,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: FilledButton.icon(
               onPressed: _openEditor,
-              icon: const Icon(Icons.add_rounded),
+              icon: const Icon(Icons.add_rounded, size: 20),
               label: const Text('New clip'),
             ),
+          ),
+          const SizedBox(width: Space.s),
+          Tooltip(
+            message: 'New clip from the clipboard',
+            child: roomy
+                ? OutlinedButton.icon(
+                    onPressed: _pasteNewClip,
+                    icon: pasteIcon,
+                    label: const Text('Paste'),
+                  )
+                : OutlinedButton(onPressed: _pasteNewClip, child: pasteIcon),
+          ),
+        ],
+      ),
     );
   }
 
   Widget _buildHeader() {
     if (_store.isEmpty) return const SizedBox.shrink();
-    return Column(
-      children: [
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 752),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-              child: TextField(
+    return Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth:
+              (widget.prefs.isGrid ? _gridWidth : Space.readable) + 2 * Space.l,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Space.l, Space.xs, Space.l, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
                 controller: _search,
                 textInputAction: TextInputAction.search,
                 autocorrect: false,
+                style: Theme.of(context).textTheme.bodyLarge,
                 decoration: InputDecoration(
                   hintText: 'Search clips',
                   isDense: true,
-                  prefixIcon: const Icon(Icons.search_rounded),
+                  prefixIcon: const Icon(Icons.search_rounded, size: 22),
                   suffixIcon: _query.isEmpty
                       ? null
                       : IconButton(
                           tooltip: 'Clear search',
-                          icon: const Icon(Icons.close_rounded),
+                          icon: const Icon(Icons.close_rounded, size: 20),
                           onPressed: _search.clear,
                         ),
                 ),
               ),
-            ),
+              const SizedBox(height: 2),
+              FilterBar(active: _filter, onChanged: _setFilter),
+            ],
           ),
         ),
-        FilterChipsBar(active: _filter, onChanged: _setFilter),
-      ],
+      ),
     );
   }
 
+  static const double _gridWidth = 1100;
+
   List<Widget> _section(String title, List<Item> items, double width) {
     final theme = Theme.of(context);
+    final wantsGrid = widget.prefs.isGrid;
     final side = math.max(
-      16.0,
-      (width - (widget.prefs.isGrid ? 1100 : 720)) / 2,
+      Space.l,
+      (width - (wantsGrid ? _gridWidth : Space.readable)) / 2,
     );
+    const gap = Space.s;
+    // Fewer, wider columns as the text gets larger. When only one fits, the
+    // list card shows the same clip better.
+    final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final minColumn = (width < 600 ? 150 : 210) * math.max(1, textScale);
+    final columns = wantsGrid
+        ? math.max(1, (width - 2 * side + gap) ~/ (minColumn + gap))
+        : 1;
+
     final showLength = widget.prefs.sort == SortOption.charCountDesc;
     Widget card(Item item, {required bool isGrid}) => ClipCard(
       key: ValueKey(_store.keyOf(item)),
@@ -489,16 +579,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     };
     int? findIndex(Key key) => key is ValueKey ? indexes[key.value] : null;
 
-    final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
     return [
       SliverPadding(
-        padding: EdgeInsets.fromLTRB(side, 12, side, 8),
+        padding: EdgeInsets.fromLTRB(side, Space.s, side, Space.s),
         sliver: SliverToBoxAdapter(
           child: Semantics(
             header: true,
             child: Text(
               '$title · ${items.length}',
-              style: theme.textTheme.labelLarge?.copyWith(
+              style: theme.textTheme.labelMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
@@ -506,15 +595,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ),
       ),
       SliverPadding(
-        padding: EdgeInsets.symmetric(horizontal: side),
-        sliver: widget.prefs.isGrid
+        padding: EdgeInsets.fromLTRB(side, 0, side, gap),
+        sliver: columns > 1
             ? SliverGrid(
-                gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                  // Fewer, wider columns as the text gets larger.
-                  maxCrossAxisExtent: 220 * math.max(1, textScale),
-                  mainAxisExtent: 116 + 106 * textScale,
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 12,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  // Room for a two-line title and three lines of content.
+                  mainAxisExtent: 66 + 104 * textScale,
+                  mainAxisSpacing: gap,
+                  crossAxisSpacing: gap,
                 ),
                 delegate: SliverChildBuilderDelegate(
                   (context, i) => card(items[i], isGrid: true),
@@ -526,7 +615,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 delegate: SliverChildBuilderDelegate(
                   (context, i) => Padding(
                     key: ValueKey(_store.keyOf(items[i])),
-                    padding: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.only(bottom: gap),
                     child: card(items[i], isGrid: false),
                   ),
                   childCount: items.length,
@@ -545,7 +634,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
     if (_store.isEmpty) {
       return EmptyState(
-        icon: Icons.content_paste_go_rounded,
         title: 'Save it once, reuse it anytime',
         description:
             'Keep replies, links, code and templates here, then copy them with '

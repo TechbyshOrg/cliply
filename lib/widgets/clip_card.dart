@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:cliply/logic/clip_text.dart';
+import 'package:cliply/logic/template.dart';
 import 'package:cliply/models/clip_type.dart';
 import 'package:cliply/models/item.dart';
 import 'package:cliply/theme/app_theme.dart';
@@ -87,139 +88,175 @@ class _CardBody extends StatelessWidget {
     final isCode = type == ClipType.code;
     final titled = item.title.trim().isNotEmpty;
 
-    final previewWidget = Text(
-      isCode ? preview.replaceAll('\t', '    ') : preview,
+    final previewStyle = isCode
+        ? AppTheme.mono.copyWith(
+            fontSize: 13,
+            height: 1.45,
+            color: scheme.onSurfaceVariant,
+          )
+        : theme.textTheme.bodyMedium!.copyWith(color: scheme.onSurfaceVariant);
+    Widget previewLines(int lines) => Text.rich(
+      type == ClipType.template
+          ? _withFields(preview, TextStyle(color: scheme.primary))
+          : TextSpan(text: isCode ? preview.replaceAll('\t', '    ') : preview),
       softWrap: !isCode,
-      maxLines: isGrid ? 4 : 3,
+      maxLines: lines,
       overflow: isCode ? TextOverflow.clip : TextOverflow.ellipsis,
-      style: isCode
-          ? AppTheme.mono.copyWith(
-              fontSize: 13,
-              height: 1.45,
-              color: scheme.onSurfaceVariant,
-            )
-          : theme.textTheme.bodyMedium?.copyWith(
-              color: scheme.onSurfaceVariant,
-            ),
+      style: previewStyle,
     );
 
-    final label = Text(
+    // Without a title, the first line is content rather than a heading, so it
+    // is lighter and may take a second line.
+    final title = Text(
       displayLabel(item),
-      maxLines: titled || isGrid ? 1 : 2,
+      maxLines: titled && !isGrid ? 1 : 2,
       overflow: TextOverflow.ellipsis,
-      style: theme.textTheme.titleMedium,
+      style: titled
+          ? theme.textTheme.titleSmall
+          : isCode
+          ? AppTheme.mono.copyWith(
+              fontSize: 14,
+              height: 1.45,
+              color: scheme.onSurface,
+            )
+          : theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w500),
     );
 
-    return Card(
-      margin: EdgeInsets.zero,
-      elevation: 0,
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: title),
+            if (item.pinned)
+              Padding(
+                padding: const EdgeInsets.only(left: Space.s, top: 3),
+                child: Icon(
+                  Icons.push_pin_rounded,
+                  size: 14,
+                  semanticLabel: 'Pinned',
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            if (item.favorite)
+              Padding(
+                padding: const EdgeInsets.only(left: Space.xs, top: 2),
+                child: Icon(
+                  Icons.star_rounded,
+                  size: 16,
+                  semanticLabel: 'Favorite',
+                  color: AppTheme.favoriteColor(context),
+                ),
+              ),
+            const SizedBox(width: 44), // The menu button sits here.
+          ],
+        ),
+        if (isGrid)
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 2, right: Space.m),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // Whole lines only, however tall the title turned out.
+                  final line =
+                      MediaQuery.textScalerOf(
+                        context,
+                      ).scale(previewStyle.fontSize!) *
+                      previewStyle.height!;
+                  final lines = constraints.maxHeight ~/ line;
+                  return lines < 1 || preview.isEmpty
+                      ? const SizedBox.shrink()
+                      : previewLines(lines);
+                },
+              ),
+            ),
+          )
+        else if (preview.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2, right: Space.l),
+            child: previewLines(3),
+          ),
+        Row(
+          children: [
+            Icon(
+              type.icon,
+              size: 15,
+              semanticLabel: isGrid ? type.label : null,
+              color: AppTheme.typeColor(context, type),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                _metadata(context, type),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+            if (type == ClipType.link && !isGrid)
+              IconButton(
+                tooltip: 'Open link',
+                onPressed: () => onAction(ClipAction.openLink),
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                color: scheme.onSurfaceVariant,
+              ),
+            _PrimaryAction(type: type, compact: isGrid, onAction: onAction),
+          ],
+        ),
+      ],
+    );
+
+    return Material(
       color: scheme.surface,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(Corner.card),
         side: BorderSide(color: scheme.outlineVariant),
       ),
       child: InkWell(
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    type.icon,
-                    size: 18,
-                    semanticLabel: type.label,
-                    color: AppTheme.typeColor(context, type),
-                  ),
-                  if (isGrid)
-                    const Spacer()
-                  else ...[
-                    const SizedBox(width: 8),
-                    Expanded(child: label),
-                  ],
-                  if (item.pinned)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: Icon(
-                        Icons.push_pin_rounded,
-                        size: 16,
-                        semanticLabel: 'Pinned',
-                        color: scheme.primary,
-                      ),
-                    ),
-                  if (item.favorite)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 6),
-                      child: Icon(
-                        Icons.star_rounded,
-                        size: 18,
-                        semanticLabel: 'Favorite',
-                        color: AppTheme.favoriteColor(context),
-                      ),
-                    ),
-                  _CardMenu(item: item, type: type, onAction: onAction),
-                ],
-              ),
-              if (isGrid)
-                Padding(
-                  padding: const EdgeInsets.only(right: 12, bottom: 4),
-                  child: label,
-                ),
-              if (isGrid)
-                Expanded(
-                  child: ClipRect(
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 12),
-                      child: Align(
-                        alignment: Alignment.topLeft,
-                        child: previewWidget,
-                      ),
-                    ),
-                  ),
-                )
-              else if (preview.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: previewWidget,
-                ),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _metadata(context),
-                      maxLines: isGrid ? 2 : 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ),
-                  if (type == ClipType.link && !isGrid)
-                    IconButton(
-                      tooltip: 'Open link',
-                      onPressed: () => onAction(ClipAction.openLink),
-                      icon: const Icon(Icons.open_in_new_rounded, size: 20),
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  _PrimaryAction(
-                    type: type,
-                    compact: isGrid,
-                    onAction: onAction,
-                  ),
-                ],
-              ),
-            ],
-          ),
+        child: Stack(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Space.l, Space.m, 0, 2),
+              child: content,
+            ),
+            Positioned(
+              top: 0,
+              right: 0,
+              child: _CardMenu(item: item, type: type, onAction: onAction),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  String _metadata(BuildContext context) {
+  static TextSpan _withFields(String text, TextStyle style) {
+    final spans = <TextSpan>[];
+    var offset = 0;
+    for (final range in ClipTemplate.fieldRanges(text)) {
+      spans
+        ..add(TextSpan(text: text.substring(offset, range.start)))
+        ..add(
+          TextSpan(text: text.substring(range.start, range.end), style: style),
+        );
+      offset = range.end;
+    }
+    return TextSpan(
+      children: [
+        ...spans,
+        TextSpan(text: text.substring(offset)),
+      ],
+    );
+  }
+
+  String _metadata(BuildContext context, ClipType type) {
     final date = item.updatedAt;
     final parts = [
+      if (!isGrid) type.label,
       if (date != null)
         dateLabel(
           date,
@@ -251,17 +288,11 @@ class _PrimaryAction extends StatelessWidget {
     final action = isTemplate ? ClipAction.use : ClipAction.copy;
     final icon = Icon(
       isTemplate ? Icons.edit_note_rounded : Icons.copy_rounded,
-      size: isTemplate ? 22 : 18,
+      size: isTemplate ? 20 : 16,
     );
-    final style = FilledButton.styleFrom(
-      backgroundColor: scheme.primaryContainer,
-      foregroundColor: scheme.onPrimaryContainer,
-      minimumSize: const Size(48, 40),
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      tapTargetSize: MaterialTapTargetSize.padded,
-    );
+    // 36 dp to look at, 48 dp to touch.
     return Padding(
-      padding: const EdgeInsets.only(right: 8),
+      padding: EdgeInsets.only(right: compact ? Space.xs : Space.m),
       child: compact
           ? IconButton(
               tooltip: isTemplate ? 'Use template' : 'Copy',
@@ -270,11 +301,27 @@ class _PrimaryAction extends StatelessWidget {
               style: IconButton.styleFrom(
                 backgroundColor: scheme.primaryContainer,
                 foregroundColor: scheme.onPrimaryContainer,
+                minimumSize: const Size(36, 36),
+                fixedSize: const Size(36, 36),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.padded,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
               ),
             )
           : FilledButton.icon(
               onPressed: () => onAction(action),
-              style: style,
+              style: FilledButton.styleFrom(
+                backgroundColor: scheme.primaryContainer,
+                foregroundColor: scheme.onPrimaryContainer,
+                minimumSize: const Size(48, 36),
+                padding: const EdgeInsets.symmetric(horizontal: Space.m),
+                tapTargetSize: MaterialTapTargetSize.padded,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
               icon: icon,
               label: Text(isTemplate ? 'Use' : 'Copy'),
             ),
@@ -448,7 +495,7 @@ class _SwipeActionsState extends State<_SwipeActions>
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: scheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(Corner.card),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.end,
@@ -494,7 +541,7 @@ class _SwipeActionsState extends State<_SwipeActions>
       height: double.infinity,
       child: InkWell(
         onTap: () => _run(action),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(Corner.card),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [

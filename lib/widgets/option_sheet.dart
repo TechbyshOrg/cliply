@@ -27,7 +27,7 @@ Future<T?> chooseOption<T>(
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-              child: Text(title, style: theme.textTheme.titleLarge),
+              child: Text(title, style: theme.textTheme.titleMedium),
             ),
             for (final option in options)
               ListTile(
