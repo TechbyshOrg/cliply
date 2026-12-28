@@ -39,6 +39,7 @@ Rules worth knowing before changing things:
   backup rules in `res/xml` can leave it out. Rename it in both places.
 - The icon files come from the masters in `branding/`; don't generate them with
   a package. `lib/widgets/cliply_logo.dart` draws the same mark in the app.
-- Release tags must match the version in `pubspec.yaml`.
+- Release tags must match the version in `pubspec.yaml`, and pushing one publishes a
+  release. To sign without publishing, see `docs/signing-a-release-candidate.md`.
 
 Inter is bundled under the SIL Open Font License (`assets/fonts/Inter-OFL.txt`).

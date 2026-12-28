@@ -1,0 +1,252 @@
+# Builds and signs one approved commit for private testing. It never tags,
+# releases or uploads to Google Play. This repository is public, so its artifacts
+# are too: only an encrypted file is uploaded. Setup and use are in
+# docs/signing-a-release-candidate.md.
+name: Sign release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full 40-character commit to sign
+        required: true
+        type: string
+
+run-name: Sign release candidate ${{ inputs.commit }}
+
+permissions: {}
+
+concurrency:
+  group: sign-release-candidate
+
+defaults:
+  run:
+    shell: bash # Adds pipefail.
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+  COMMIT: ${{ inputs.commit }}
+  SIGNING_ENVIRONMENT: release-signing
+  PACKAGE: com.techbysh.cliply
+  # The certificate on the 1.2.0 release. Public, not a secret.
+  CERTIFICATE_SHA256: 21d57870009f9f98899e70cbbdb104f9c1ef80ae321e7529b6a62c9bdb9fe1f0
+  # Keep in step with ci.yml and release.yml.
+  FLUTTER_VERSION: '3.44.8'
+
+jobs:
+  # No secrets here: this job runs the project's own code.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # Reads the environment's protection rules.
+    steps:
+      - name: Require the workflow from main and a full commit
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Run this from main."; exit 1; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::Enter the full 40-character commit."; exit 1; }
+
+      # GitHub creates a missing environment without any protection, so check first.
+      - name: Require a protected signing environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/environments/$SIGNING_ENVIRONMENT"
+          reviewers=$(gh api "$api" --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length')
+          [ "$reviewers" -gt 0 ] || { echo "::error::$SIGNING_ENVIRONMENT needs a required reviewer."; exit 1; }
+          branches=$(gh api "$api/deployment-branch-policies" --jq '[.branch_policies[] | "\(.type // "branch"):\(.name)"] | join(" ")')
+          [ "$branches" = branch:main ] || { echo "::error::$SIGNING_ENVIRONMENT must allow only the main branch."; exit 1; }
+
+      - name: Check out the commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # A commit from a fork can be checked out by its hash, so its branch matters.
+      - name: Require a commit on main or a development branch
+        run: |
+          [ "$(git rev-parse HEAD)" = "$COMMIT" ]
+          git for-each-ref --contains "$COMMIT" --format='%(refname)' refs/remotes/origin/main refs/remotes/origin/development | grep . ||
+            { echo "::error::The commit is not on main or a development branch of this repository."; exit 1; }
+
+      - name: Show what is waiting for approval
+        run: |
+          version=$(sed -nE 's/^version: (.+)$/\1/p' pubspec.yaml)
+          {
+            echo "### Waiting for approval to sign"
+            echo "- Version: \`$version\`"
+            echo "- Commit: \`$COMMIT\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze
+      - run: flutter test
+
+  sign:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: release-signing # The same name as SIGNING_ENVIRONMENT.
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+
+      # Before the long build, and before any signing secret is used.
+      - name: Read the key that encrypts the result
+        env:
+          RECIPIENT_KEY: ${{ vars.RC_ENCRYPTION_PUBLIC_KEY }}
+        run: |
+          [ -n "$RECIPIENT_KEY" ] || { echo "::error::Set RC_ENCRYPTION_PUBLIC_KEY in $SIGNING_ENVIRONMENT."; exit 1; }
+          if grep -q 'PRIVATE KEY' <<< "$RECIPIENT_KEY"; then
+            echo "::error::RC_ENCRYPTION_PUBLIC_KEY holds a private key. Replace it, and stop using that key."; exit 1
+          fi
+          printf '%s\n' "$RECIPIENT_KEY" | gpg --batch --dearmor > "$RUNNER_TEMP/recipient.gpg"
+          count=$(gpg --batch --show-keys --with-colons "$RUNNER_TEMP/recipient.gpg" | grep -c '^pub:')
+          [ "$count" = 1 ] || { echo "::error::RC_ENCRYPTION_PUBLIC_KEY must hold exactly one key."; exit 1; }
+
+      - name: Set up Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      # Same commands as release.yml. Without key.properties the result is unsigned,
+      # so Gradle and its plugins never see the signing key.
+      - name: Build unsigned
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build apk --release --obfuscate --split-debug-info=build/symbols/apk
+          flutter build appbundle --release --obfuscate --split-debug-info=build/symbols/aab
+
+      - name: Sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          umask 077
+          keystore="$RUNNER_TEMP/upload-keystore.jks"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+          unset KEYSTORE_BASE64
+
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          version=$(sed -nE 's/^version: ([^+]+)\+.*/\1/p' pubspec.yaml)
+          code=$(sed -nE 's/^version: [^+]+\+([0-9]+)$/\1/p' pubspec.yaml)
+          name="Cliply-$version-$code"
+          out="$RUNNER_TEMP/candidate"
+          mkdir "$out"
+
+          "$tools/apksigner" sign --v4-signing-enabled false --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --out "$out/$name.apk" build/app/outputs/flutter-apk/app-release.apk
+          jarsigner -keystore "$keystore" -storepass:env KEYSTORE_PASSWORD -keypass:env KEY_PASSWORD \
+            -sigalg SHA256withRSA -digestalg SHA-256 -signedjar "$out/$name.aab" \
+            build/app/outputs/bundle/release/app-release.aab "$KEY_ALIAS" > /dev/null
+
+          {
+            echo "OUT=$out"
+            echo "NAME=$name"
+            echo "VERSION=$version"
+            echo "CODE=$code"
+            echo "TOOLS=$tools"
+          } >> "$GITHUB_ENV"
+
+      - name: Verify
+        run: |
+          apk="$OUT/$NAME.apk"
+          aab="$OUT/$NAME.aab"
+          fail() { echo "::error::$1"; exit 1; }
+
+          echo "Signing certificate"
+          "$TOOLS/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/apk-cert.txt"
+          grep -qi "certificate SHA-256 digest: $CERTIFICATE_SHA256" "$RUNNER_TEMP/apk-cert.txt" || fail "The APK has the wrong certificate."
+          jarsigner -verify "$aab" > "$RUNNER_TEMP/aab-verify.txt"
+          grep -q '^jar verified' "$RUNNER_TEMP/aab-verify.txt" || fail "The AAB signature is not valid."
+          certificate=$(keytool -printcert -jarfile "$aab" | tr -d ': ')
+          grep -qi "SHA256$CERTIFICATE_SHA256" <<< "$certificate" || fail "The AAB has the wrong certificate."
+
+          echo "Package and version"
+          # aapt2 can't read a bundle, so repack its manifest as an APK first.
+          work="$RUNNER_TEMP/aab-manifest"
+          unzip -q "$aab" -d "$work"
+          (cd "$work/base" && mv manifest/AndroidManifest.xml . && jar cMf ../proto.apk AndroidManifest.xml resources.pb res)
+          "$TOOLS/aapt2" convert --output-format binary -o "$work/base.apk" "$work/proto.apk"
+          for file in "$apk" "$work/base.apk"; do
+            "$TOOLS/aapt2" dump badging "$file" > "$RUNNER_TEMP/badging.txt"
+            grep -qF "package: name='$PACKAGE' versionCode='$CODE' versionName='$VERSION'" "$RUNNER_TEMP/badging.txt" || fail "Wrong package or version."
+            ! grep -q 'application-debuggable' "$RUNNER_TEMP/badging.txt" || fail "The build is debuggable."
+          done
+
+          echo "Archive integrity and 16 KB alignment"
+          unzip -tqq "$apk"
+          unzip -tqq "$aab"
+          "$TOOLS/zipalign" -c -P 16 4 "$apk" || fail "The APK is not aligned."
+
+          echo "Symbols match the code"
+          build_id() { readelf -n "$1" | sed -nE 's/.*Build ID: *([0-9a-f]+).*/\1/p' | head -n 1; }
+          for pair in arm64-v8a:arm64 armeabi-v7a:arm x86_64:x64; do
+            unzip -p "$apk" "lib/${pair%%:*}/libapp.so" > "$RUNNER_TEMP/apk.so"
+            unzip -p "$aab" "base/lib/${pair%%:*}/libapp.so" > "$RUNNER_TEMP/aab.so"
+            for kind in apk aab; do
+              id=$(build_id "$RUNNER_TEMP/$kind.so")
+              [ -n "$id" ] && [ "$id" = "$(build_id "build/symbols/$kind/app.android-${pair##*:}.symbols")" ] || fail "The $kind symbols don't match for $pair."
+            done
+          done
+
+      - name: Encrypt
+        run: |
+          mkdir "$OUT/debug-symbols" "$RUNNER_TEMP/upload"
+          cp -R build/symbols/apk build/symbols/aab build/app/outputs/mapping/release/mapping.txt "$OUT/debug-symbols/"
+          {
+            echo "Cliply $VERSION, version code $CODE"
+            echo "Commit: $COMMIT"
+            echo "Flutter: $FLUTTER_VERSION"
+            echo "Signing certificate SHA-256: $CERTIFICATE_SHA256"
+            echo "Built by: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > "$OUT/BUILD-INFO.txt"
+          (cd "$OUT" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/sums.txt" && mv "$RUNNER_TEMP/sums.txt" SHA256SUMS.txt)
+
+          file="$NAME-${COMMIT:0:7}.tar.gpg"
+          tar -C "$OUT" -cf - . | gpg --batch --no-options --trust-model always \
+            --recipient-file "$RUNNER_TEMP/recipient.gpg" --output "$RUNNER_TEMP/upload/$file" --encrypt
+          {
+            echo "### Signed and encrypted"
+            echo "- Version: \`$VERSION+$CODE\`"
+            echo "- Commit: \`$COMMIT\`"
+            echo "- SHA-256 of \`$file\`: \`$(sha256sum "$RUNNER_TEMP/upload/$file" | cut -d' ' -f1)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the encrypted file
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: encrypted-release-candidate
+          path: ${{ runner.temp }}/upload/*.tar.gpg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: Remove signing material and unencrypted files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/upload-keystore.jks" "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/recipient.gpg"
