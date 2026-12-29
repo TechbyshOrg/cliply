@@ -426,6 +426,11 @@ void main() {
       expect(find.textContaining('Use headphones'), findsOneWidget);
       await app.tapTooltip('Show password');
       expect(find.text('Teal-Kite-Orbit-52'), findsOneWidget);
+      // Read on its own, without the username in the row above.
+      expect(
+        find.bySemanticsLabel('Password\nTeal-Kite-Orbit-52'),
+        findsOneWidget,
+      );
       await tester.pump(const Duration(seconds: 9));
       expect(find.text('Teal-Kite-Orbit-52'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));

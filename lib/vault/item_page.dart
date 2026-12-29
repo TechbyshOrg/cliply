@@ -191,24 +191,28 @@ class _ValueRow extends StatelessWidget {
   final List<Widget> actions;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(Space.l, Space.s, Space.xs, Space.s),
-    child: Row(
-      // The buttons stay under the finger however long the value gets.
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: Theme.of(context).textTheme.bodySmall),
-              const SizedBox(height: 2),
-              value,
-            ],
+  // A container, so that a screen reader doesn't read all rows as one.
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(Space.l, Space.s, Space.xs, Space.s),
+      child: Row(
+        // The buttons stay under the finger however long the value gets.
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: Theme.of(context).textTheme.bodySmall),
+                const SizedBox(height: 2),
+                value,
+              ],
+            ),
           ),
-        ),
-        ...actions,
-      ],
+          ...actions,
+        ],
+      ),
     ),
   );
 }
