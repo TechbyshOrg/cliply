@@ -22,3 +22,8 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze
       - run: flutter test
+
+      # Creates android/gradlew, which isn't in the repository.
+      - run: flutter build apk --config-only
+      - run: ./gradlew :app:testDebugUnitTest
+        working-directory: android

@@ -545,6 +545,21 @@ void main() {
       expect(app.vault.settings['autoLock'], 300);
     });
 
+    testWidgets('undoing a protection asks for the master password too', (
+      tester,
+    ) async {
+      final app = await start(tester, open: true);
+      await app.tapTooltip('Vault settings');
+      await app.tap('Lock after copying');
+      expect(app.vault.settings['lockAfterCopy'], isTrue);
+      await app.tap('Lock after copying');
+      expect(find.text('Confirm it’s you'), findsOneWidget);
+      expect(app.vault.settings['lockAfterCopy'], isTrue);
+      await app.enter(0, master);
+      await app.tap('Change');
+      expect(app.vault.settings['lockAfterCopy'], isFalse);
+    });
+
     testWidgets('turning biometrics on asks for the master password', (
       tester,
     ) async {
@@ -756,6 +771,14 @@ void main() {
       expect(app.vault.items.values.last.$2['text'], 'Teal-Kite-Orbit-52');
       expect(app.saved, hasLength(3));
       expect(app.drafts.draft, isNull);
+
+      // The clipboard was read once; unlocking again doesn't add another item.
+      final count = app.vault.items.length;
+      await app.tap('Lock');
+      await app.unlock();
+      expect(find.text('New item'), findsOneWidget);
+      expect(find.text('Teal-Kite-Orbit-52'), findsNothing);
+      expect(app.vault.items, hasLength(count));
       await app.back();
 
       await app.tap('Paste');

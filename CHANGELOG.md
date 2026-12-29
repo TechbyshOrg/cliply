@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.0 (in development)
+
+### Added
+- Private Vault: an encrypted place for logins, Wi-Fi details and private text,
+  opened with a master password and, if you like, your fingerprint or face.
+- Password generator, private search, and copying that clears itself while Cliply
+  is open.
+- Encrypted vault backup and restore, separate from the clip export.
+- Move a clip into the vault, and a warning before saving copied text that another
+  app marked as a secret.
+
+### Changed
+- Cliply now asks for the biometric permission, used only if you turn it on for the
+  vault. It still has no internet access.
+
 ## 1.3.0 (2026-12-28)
 
 Released on [Google Play](https://play.google.com/store/apps/details?id=com.techbysh.cliply).

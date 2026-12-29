@@ -47,6 +47,12 @@ flutter analyze
 flutter test
 ```
 
+The vault's native code has its own tests, which need one Flutter build first:
+
+```sh
+cd android && ./gradlew :app:testDebugUnitTest
+```
+
 Build a review copy that installs next to the Play Store app, with its own data
 and debug signing:
 
@@ -61,6 +67,7 @@ flutter build apk --release -P cliplyPreview=true
 | `lib/data` | Clip storage, preferences, backup format |
 | `lib/logic` | Templates, search and sort, labels, link checks (no UI) |
 | `lib/pages`, `lib/widgets` | Screens and shared widgets |
+| `lib/vault`, `android/…/vault` | Private Vault, in development for 1.4.0. See [docs/private-vault.md](docs/private-vault.md) |
 | `lib/platform`, `MainActivity.kt` | Android share sheet, browser and file picker |
 
 Rules worth knowing before changing things:
