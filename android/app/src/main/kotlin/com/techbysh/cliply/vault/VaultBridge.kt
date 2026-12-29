@@ -2,9 +2,13 @@ package com.techbysh.cliply.vault
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -45,6 +49,30 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
     private var backup: ByteArray? = null
     private var disposed = false
     private var pausedByPrompt = false
+
+    /**
+     * From Android 12, Recents can show the running app itself, not a picture of it. The activity
+     * isn't paused and keeps the focus, so this broadcast is the only sign of it.
+     */
+    private val systemKeys = object : BroadcastReceiver() {
+        private var registered = false
+
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getStringExtra("reason") in LEAVING) onLeave("left")
+        }
+
+        fun listen(on: Boolean) {
+            if (on == registered) return
+            registered = on
+            val filter = IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS)
+            when {
+                !on -> activity.unregisterReceiver(this)
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                    activity.registerReceiver(this, filter, Context.RECEIVER_NOT_EXPORTED)
+                else -> @Suppress("UnspecifiedRegisterReceiverFlag") activity.registerReceiver(this, filter)
+            }
+        }
+    }
 
     private inner class AndroidClock : VaultClock {
         private val boots = Settings.Global.getInt(activity.contentResolver, Settings.Global.BOOT_COUNT, 0).toLong()
@@ -90,6 +118,7 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
     fun dispose() {
         disposed = true
         channel.setMethodCallHandler(null)
+        systemKeys.listen(false)
         if (screen.isProtected) engine.lock()
         biometrics.cancel()
         main.removeCallbacks(idle)
@@ -127,10 +156,12 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
         when (call.method) {
             "enter" -> {
                 screen.protect()
+                systemKeys.listen(true)
                 return result.success(null)
             }
             "leave" -> {
                 if (screen.isProtected) lock("manual")
+                systemKeys.listen(false)
                 screen.unprotect()
                 return result.success(null)
             }
@@ -553,5 +584,8 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
     private companion object {
         const val REQUEST_SAVE = 4201
         const val REQUEST_OPEN = 4202
+
+        /** Reasons Android gives when Home, Recents, the assistant or the lock screen opens. */
+        val LEAVING = setOf("homekey", "recentapps", "assist", "lock")
     }
 }

@@ -271,6 +271,7 @@ class VaultTextField extends StatefulWidget {
     this.hint,
     this.error,
     this.secret = false,
+    this.toggleLabel,
     this.mono = false,
     this.lines = 1,
     this.maxLength,
@@ -291,6 +292,9 @@ class VaultTextField extends StatefulWidget {
 
   /// Starts hidden, with a button to show it.
   final bool secret;
+
+  /// What that button shows, where [label] doesn't name it.
+  final String? toggleLabel;
   final bool mono;
   final int lines;
   final int? maxLength;
@@ -339,7 +343,7 @@ class _VaultTextFieldState extends State<VaultTextField> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final hidden = widget.secret && !_shown;
-    final label = widget.label.toLowerCase();
+    final label = widget.toggleLabel ?? widget.label.toLowerCase();
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Column(
@@ -638,6 +642,7 @@ class _NewPasswordFieldsState extends State<NewPasswordFields> {
         ),
         VaultTextField(
           label: 'Type it again',
+          toggleLabel: 'repeated password',
           controller: _again,
           secret: true,
           mono: true,

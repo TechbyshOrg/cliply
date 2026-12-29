@@ -38,6 +38,11 @@ everything again.
 - `enter` sets `FLAG_SECURE` before the first vault frame, and `leave` clears it only after three
   frames without vault content. Below Android 13, Flutter's surface is also marked by hand, because
   it doesn't inherit the flag in recordings.
+- The vault locks on Home, Recents, the assistant and the screen turning off. From Android 12,
+  Recents can show the running app itself without pausing it, so `VaultBridge` also listens for
+  Android's own signal that these are opening.
+- A decrypted backup waiting for a choice counts as an open vault: it closes when idle or on
+  leaving.
 - A wrong password, damage and a newer format are three different answers. Damage is reported and
   never repaired or deleted without the person's choice.
 - New vaults are built in `vault-next.db`, read back, and renamed into place.
@@ -53,9 +58,9 @@ everything again.
 
 An unlocked vault can't be protected from a phone whose system is compromised, from a harmful
 keyboard, or from an accessibility service the person has allowed. The keyboard is another app's
-window: a screen recording can show it even though the vault stays black. Dart strings can't be
-erased from memory on demand. Putting back an older copy of the whole vault file isn't detected.
-Android gives no way to check and clear the clipboard in a single step.
+window: a screen recording can show it and the keys being pressed, even though the vault stays
+black. Dart strings can't be erased from memory on demand. A change to stored data is detected,
+but putting back an older genuine copy of the file, the settings or a draft isn't. Android gives no way to check and clear the clipboard in a single step.
 
 ## Tests
 
