@@ -106,3 +106,6 @@ key.properties
 # Release files are kept outside the repository
 *.apk
 *.aab
+
+# Marketing work (videos, recordings, editing project) stays on this computer
+/marketing/
