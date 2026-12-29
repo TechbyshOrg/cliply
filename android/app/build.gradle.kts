@@ -43,6 +43,9 @@ android {
 
         if (isPreview) {
             applicationIdSuffix = ".preview"
+            // The version under development. The released version stays in pubspec.yaml.
+            versionCode = 7
+            versionName = "1.4.0"
             versionNameSuffix = "-preview"
             manifestPlaceholders["appLabel"] = "Cliply Preview"
         }
@@ -79,6 +82,17 @@ android {
             }
         }
     }
+}
+
+// Device tests uninstall the app they test, so they only exist for the preview build.
+androidComponents {
+    beforeVariants { it.enableAndroidTest = isPreview }
+}
+
+dependencies {
+    // Argon2id for Private Vault. Called directly, never registered as a security provider.
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+    testImplementation("junit:junit:4.13.2")
 }
 
 flutter {

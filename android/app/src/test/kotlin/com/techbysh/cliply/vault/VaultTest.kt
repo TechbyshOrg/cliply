@@ -1,0 +1,688 @@
+package com.techbysh.cliply.vault
+
+import java.io.File
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.spec.GCMParameterSpec
+import org.bouncycastle.crypto.generators.Argon2BytesGenerator
+import org.bouncycastle.crypto.params.Argon2Parameters
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Cheap settings, so that hundreds of unlocks stay fast. Real ones are covered by the vectors. */
+private val FAST = KdfParams(64, 1, 1)
+private const val PASSWORD = "copper lantern tidal fox"
+private const val OTHER = "marble canyon violin oak"
+
+private class MemoryDb : VaultDb {
+    var metas = mutableMapOf<String, ByteArray>()
+    var items = mutableMapOf<String, StoredItem>()
+    var index: ByteArray? = null
+
+    /** Fails the nth write from now, like a full disk or a killed app. */
+    var failAfter = -1
+    var onWrite: () -> Unit = {}
+
+    private fun write() {
+        onWrite()
+        if (failAfter == 0) fail(VaultError.STORAGE)
+        if (failAfter > 0) failAfter--
+    }
+
+    override fun meta(key: String) = metas[key]?.copyOf()
+    override fun putMeta(key: String, value: ByteArray?) {
+        write()
+        if (value == null) metas.remove(key) else metas[key] = value
+    }
+
+    override fun index() = index?.copyOf()
+    override fun putIndex(sealed: ByteArray) { write(); index = sealed }
+    override fun revisions() = items.mapValues { it.value.revision }
+    override fun item(id: String) = items[id]
+    override fun putItem(item: StoredItem) { write(); items[item.id] = item }
+    override fun deleteItem(id: String) { write(); items.remove(id) }
+
+    override fun <T> transaction(block: () -> T): T {
+        val before = Triple(metas.toMutableMap(), items.toMutableMap(), index)
+        try {
+            return block()
+        } catch (e: Throwable) {
+            metas = before.first
+            items = before.second
+            index = before.third
+            throw e
+        }
+    }
+
+    fun everything(): ByteArray =
+        (metas.values + items.values.map { it.sealed } + listOfNotNull(index)).fold(ByteArray(0)) { a, b -> a + b } +
+            (metas.keys + items.keys).joinToString().toByteArray()
+}
+
+private class MemoryStorage : VaultStorage {
+    var db: MemoryDb? = null
+    var nextFailsAfter = -1
+    override fun exists() = db != null
+    override fun open() = db ?: fail(VaultError.MISSING)
+    override fun replace(write: (VaultDb) -> Unit) {
+        val next = MemoryDb().apply { failAfter = nextFailsAfter }
+        write(next)
+        next.failAfter = -1
+        db = next
+    }
+
+    override fun destroy() { db = null }
+}
+
+private class FakeClock : VaultClock {
+    var now = 1_000_000L
+    var boots = 1L
+    var time = 1_798_000_000_000L
+    override fun elapsed() = now
+    override fun boot() = boots
+    override fun wall() = time
+}
+
+class VaultTest {
+    private val storage = MemoryStorage()
+    private val clock = FakeClock()
+    private val passwords = VaultPassword(File("src/main/res/raw/common_passwords.bin").readBytes())
+    private var engine = newEngine()
+
+    private fun newEngine(storage: VaultStorage = this.storage) = VaultEngine(storage, clock, passwords, FAST, FAST_BACKUP)
+
+    private val db get() = storage.db!!
+
+    private fun expect(error: VaultError, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: VaultException) {
+            assertEquals(error, e.error)
+            return
+        }
+        throw AssertionError("expected $error")
+    }
+
+    private fun String.b() = toByteArray()
+
+    private fun login(title: String, password: String = "Teal-Kite-Orbit-52", user: String = "sam.rivera@example.com") =
+        mapOf(Field.TITLE to title.b(), Field.USERNAME to user.b(), Field.PASSWORD to password.b(), Field.NOTE to "Recovery word: heron".b())
+
+    private fun VaultEngine.add(title: String, password: String = "Teal-Kite-Orbit-52") =
+        save(ticket(), null, ItemType.LOGIN, login(title, password))
+
+    private fun VaultEngine.titles() = entries(ticket()).map { it.title }
+    private fun VaultEngine.value(id: String, field: Field = Field.PASSWORD) = item(ticket(), id)[field]?.toString(Charsets.UTF_8)
+
+    private fun created(vararg titles: String): VaultEngine {
+        engine.create(engine.ticket(), PASSWORD.b())
+        titles.forEach { engine.add(it) }
+        return engine
+    }
+
+    private fun relock(password: String = PASSWORD) {
+        engine.lock()
+        engine.unlock(engine.ticket(), password.b())
+    }
+
+    // Cryptography
+
+    @Test fun argon2idMatchesRfc9106() {
+        val generator = Argon2BytesGenerator()
+        generator.init(
+            Argon2Parameters.Builder(Argon2Parameters.ARGON2_id).withVersion(Argon2Parameters.ARGON2_VERSION_13)
+                .withMemoryAsKB(32).withIterations(3).withParallelism(4)
+                .withSalt(ByteArray(16) { 2 }).withSecret(ByteArray(8) { 3 }).withAdditional(ByteArray(12) { 4 }).build()
+        )
+        val tag = ByteArray(32).also { generator.generateBytes(ByteArray(32) { 1 }, it) }
+        assertEquals("0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659", VaultCrypto.toHex(tag))
+    }
+
+    @Test fun deriveKeyMatchesReferenceImplementation() = assertEquals(
+        "09316115d5cf24ed5a15a31a3ba326e5cf32edc24702987c02b6566f61913cf7",
+        VaultCrypto.toHex(VaultCrypto.deriveKey("password".b(), "somesalt".b(), KdfParams(65_536, 2, 1))),
+    )
+
+    @Test fun composedAndDecomposedAccentsGiveTheSameKey() {
+        val salt = ByteArray(16)
+        val composed = VaultCrypto.deriveKey("caf\u00e9 au lait".b(), salt, FAST)
+        assertArrayEquals(composed, VaultCrypto.deriveKey("cafe\u0301 au lait".b(), salt, FAST))
+        assertFalse(composed.contentEquals(VaultCrypto.deriveKey("cafe au lait".b(), salt, FAST)))
+        assertFalse(composed.contentEquals(VaultCrypto.deriveKey("caf\u00e9 au lait ".b(), salt, FAST)))
+    }
+
+    @Test fun sealRejectsEveryAlteredByteAndOtherContext() {
+        val key = VaultCrypto.random(32)
+        val sealed = VaultCrypto.seal(key, "hello".b(), "a".b())
+        assertArrayEquals("hello".b(), VaultCrypto.open(key, sealed, "a".b()))
+        for (i in sealed.indices) {
+            val altered = sealed.copyOf().also { it[i] = (it[i].toInt() xor 1).toByte() }
+            assertNull(VaultCrypto.open(key, altered, "a".b()))
+        }
+        assertNull(VaultCrypto.open(key, sealed, "b".b()))
+        assertNull(VaultCrypto.open(VaultCrypto.random(32), sealed, "a".b()))
+        for (size in sealed.indices) assertNull(VaultCrypto.open(key, sealed.copyOf(size), "a".b()))
+    }
+
+    @Test fun sealHidesLengthAndNeverRepeatsANonce() {
+        val key = VaultCrypto.random(32)
+        assertEquals(1, (0..252).map { VaultCrypto.seal(key, ByteArray(it), ByteArray(0)).size }.toSet().size)
+        val nonces = HashSet<String>()
+        repeat(100_000) {
+            assertTrue(nonces.add(VaultCrypto.toHex(VaultCrypto.seal(key, ByteArray(1), ByteArray(0)).copyOfRange(1, 13))))
+        }
+    }
+
+    // Unlocking
+
+    @Test fun onlyTheRightPasswordOpensTheVault() {
+        created("Harbor Mail").lock()
+        assertFalse(engine.isUnlocked)
+        expect(VaultError.AUTH) { engine.unlock(engine.ticket(), OTHER.b()) }
+        expect(VaultError.LOCKED) { engine.entries(engine.ticket()) }
+        engine = newEngine() // Restarted.
+        assertFalse(engine.status().unlocked)
+        engine.unlock(engine.ticket(), PASSWORD.b())
+        assertEquals(listOf("Harbor Mail"), engine.titles())
+    }
+
+    @Test fun weakPasswordsAreRefusedByTheVaultItself() {
+        expect(VaultError.WEAK_PASSWORD) { engine.create(engine.ticket(), "short one".b()) }
+        assertFalse(storage.exists())
+        created()
+        expect(VaultError.WEAK_PASSWORD) { engine.changePassword(engine.ticket(), PASSWORD.b(), "password1234567".b()) }
+        expect(VaultError.WEAK_PASSWORD) { engine.createBackup(engine.ticket(), PASSWORD.b(), "aaaaaaaaaaaaaaaaaaaa".b()) }
+    }
+
+    @Test fun creatingNeverReplacesAnExistingVault() {
+        created("Keep").lock()
+        expect(VaultError.INVALID) { engine.create(engine.ticket(), OTHER.b()) }
+        engine.unlock(engine.ticket(), PASSWORD.b())
+        assertEquals(listOf("Keep"), engine.titles())
+    }
+
+    @Test fun waitsGrowAndSurviveRestartsAndClockChanges() {
+        created().lock()
+        repeat(4) { expect(VaultError.AUTH) { engine.unlock(engine.ticket(), OTHER.b()) } }
+        expect(VaultError.WAIT) { engine.unlock(engine.ticket(), OTHER.b()) }
+        assertEquals(30_000, engine.status().waitMs)
+        expect(VaultError.WAIT) { engine.unlock(engine.ticket(), PASSWORD.b()) } // Even the right one.
+        clock.time += 86_400_000
+        assertEquals(30_000, engine.status().waitMs)
+        engine = newEngine()
+        clock.boots++
+        clock.now = 5_000
+        assertEquals(25_000, engine.status().waitMs)
+        clock.now = 30_001
+        expect(VaultError.WAIT) { engine.unlock(engine.ticket(), OTHER.b()) }
+        assertEquals(60_000, engine.status().waitMs)
+        clock.now += 60_001
+        engine.unlock(engine.ticket(), PASSWORD.b())
+        engine.lock()
+        expect(VaultError.AUTH) { engine.unlock(engine.ticket(), OTHER.b()) } // Counter starts again.
+        assertEquals(listOf<Long>(0, 30_000, 60_000, 300_000, 900_000, 900_000), listOf(4, 5, 6, 7, 8, 50).map(VaultEngine::waitAfter))
+    }
+
+    @Test fun anAttemptIsCountedBeforeItsResultIsKnown() {
+        created().lock()
+        var seen = false
+        db.onWrite = { seen = true }
+        expect(VaultError.AUTH) { engine.unlock(engine.ticket(), OTHER.b()) }
+        assertTrue(seen)
+        assertNotEquals(null, db.metas["attempts"])
+    }
+
+    // Sessions
+
+    @Test fun lockingWinsOverAnUnlockThatIsStillRunning() {
+        created("A").lock()
+        val ticket = engine.ticket()
+        db.onWrite = { engine.lock() } // Locked while the password is being checked.
+        expect(VaultError.LOCKED) { engine.unlock(ticket, PASSWORD.b()) }
+        db.onWrite = {}
+        assertFalse(engine.isUnlocked)
+        expect(VaultError.LOCKED) { engine.unlock(ticket, PASSWORD.b()) } // A late retry with the old ticket.
+        assertFalse(engine.isUnlocked)
+    }
+
+    @Test fun ticketsFromAnEarlierSessionAreWorthless() {
+        val old = created("A").ticket()
+        relock()
+        expect(VaultError.LOCKED) { engine.entries(old) }
+        expect(VaultError.LOCKED) { engine.save(old, null, ItemType.LOGIN, login("B")) }
+        expect(VaultError.LOCKED) { engine.changePassword(old, PASSWORD.b(), OTHER.b()) }
+        assertEquals(listOf("A"), engine.titles())
+    }
+
+    @Test fun aSaveInterruptedByLockingWritesNothing() {
+        created("A")
+        val before = db.everything()
+        db.onWrite = { engine.lock() }
+        expect(VaultError.LOCKED) { engine.add("B") }
+        db.onWrite = {}
+        assertArrayEquals(before, db.everything())
+        engine.unlock(engine.ticket(), PASSWORD.b())
+        assertEquals(listOf("A"), engine.titles())
+    }
+
+    @Test fun locksAfterInactivityWithoutBeingAsked() {
+        created("A")
+        clock.now += 59_000
+        engine.touch()
+        clock.now += 59_000
+        assertEquals(1_000L, engine.remaining())
+        clock.now += 1_000
+        engine.touch() // Too late to save it.
+        expect(VaultError.LOCKED) { engine.entries(engine.ticket()) }
+        assertFalse(engine.isUnlocked)
+    }
+
+    // Items
+
+    @Test fun savesEditsAndDeletes() {
+        created()
+        val id = engine.add("Harbor Mail")
+        engine.save(engine.ticket(), id, ItemType.LOGIN, login("Harbor Mail 2", "new one") - Field.NOTE)
+        relock()
+        assertEquals("new one", engine.value(id))
+        val entry = engine.entries(engine.ticket()).single()
+        assertEquals("sam.rivera@example.com", entry.detail)
+        assertEquals(setOf(Field.TITLE, Field.USERNAME, Field.PASSWORD), entry.present)
+        engine.delete(engine.ticket(), id)
+        relock()
+        assertTrue(engine.titles().isEmpty())
+        assertTrue(db.items.isEmpty())
+    }
+
+    @Test fun refusesUnusableItems() {
+        created()
+        val ticket = engine.ticket()
+        expect(VaultError.INVALID) { engine.save(ticket, null, ItemType.TEXT, mapOf(Field.TEXT to "no title".b())) }
+        expect(VaultError.INVALID) { engine.save(ticket, null, ItemType.TEXT, login("wrong fields")) }
+        expect(VaultError.TOO_LARGE) { engine.save(ticket, null, ItemType.LOGIN, login("t".repeat(201))) }
+        engine.save(ticket, null, ItemType.LOGIN, login("\u00e9".repeat(200)))
+        expect(VaultError.MISSING) { engine.save(ticket, "0".repeat(32), ItemType.LOGIN, login("ghost")) }
+    }
+
+    @Test fun nothingReadableIsStored() {
+        val marker = "MARKER"
+        created()
+        val fields = Field.entries.associateWith { "$marker-$it".b() }
+        for (type in ItemType.entries) engine.save(engine.ticket(), null, type, fields.filterKeys { it in type.fields })
+        engine.saveDraft(engine.ticket(), VaultEngine.Draft(null, ItemType.TEXT, mapOf(Field.TEXT to marker.b())))
+        val file = engine.createBackup(engine.ticket(), PASSWORD.b(), OTHER.b())
+        for (bytes in listOf(db.everything(), file)) {
+            val text = String(bytes, Charsets.ISO_8859_1)
+            for (secret in listOf(marker, PASSWORD, OTHER)) assertFalse(text.contains(secret))
+        }
+    }
+
+    @Test fun everyInterruptedWriteLeavesTheOldState() {
+        created("A", "B")
+        val id = engine.entries(engine.ticket()).first().id
+        val operations = listOf<() -> Unit>(
+            { engine.add("C") },
+            { engine.save(engine.ticket(), id, ItemType.LOGIN, login("A2")) },
+            { engine.delete(engine.ticket(), id) },
+        )
+        for (operation in operations) {
+            for (step in 0..1) {
+                val before = db.everything()
+                db.failAfter = step
+                expect(VaultError.STORAGE, operation)
+                db.failAfter = -1
+                assertArrayEquals(before, db.everything())
+                assertEquals(listOf("A", "B"), engine.titles())
+            }
+        }
+    }
+
+    @Test fun importIsReadBackAndNotRepeated() {
+        created()
+        val fields = mapOf(Field.TITLE to "Locker 214".b(), Field.TEXT to "31-7-22".b())
+        val id = engine.import(engine.ticket(), ItemType.TEXT, fields)
+        assertEquals("31-7-22", engine.value(id, Field.TEXT))
+        assertEquals(id, engine.import(engine.ticket(), ItemType.TEXT, fields))
+        assertEquals(1, engine.titles().size)
+    }
+
+    // Damage
+
+    @Test fun damagedRowsAreFoundAndTheRestStaysUsable() {
+        created("A", "B", "C")
+        val ids = engine.entries(engine.ticket()).map { it.id }
+        val row = db.items.getValue(ids[0])
+        db.items[ids[0]] = StoredItem(row.id, row.revision, row.sealed.copyOf().also { it[40] = (it[40] + 1).toByte() })
+        db.items.remove(ids[1])
+        relock()
+        assertEquals(1, engine.damagedCount(engine.ticket())) // The missing row, seen at once.
+        assertEquals(2, engine.check(engine.ticket()))
+        expect(VaultError.DAMAGED) { engine.item(engine.ticket(), ids[0]) }
+        assertEquals("Teal-Kite-Orbit-52", engine.value(ids[2]))
+        // Nothing that would lose the damaged rows for good happens by itself.
+        expect(VaultError.DAMAGED) { engine.changePassword(engine.ticket(), PASSWORD.b(), OTHER.b()) }
+        expect(VaultError.DAMAGED) { engine.createBackup(engine.ticket(), PASSWORD.b(), OTHER.b()) }
+        assertTrue(ids[0] in db.items)
+        engine.deleteDamaged(engine.ticket())
+        relock()
+        assertEquals(listOf("C"), engine.titles())
+        assertEquals(0, engine.check(engine.ticket()))
+    }
+
+    @Test fun swappedAndRolledBackRowsAreRejected() {
+        created("A", "B")
+        val (a, b) = engine.entries(engine.ticket()).map { db.items.getValue(it.id) }
+        db.items[a.id] = StoredItem(a.id, a.revision, b.sealed)
+        expect(VaultError.DAMAGED) { engine.item(engine.ticket(), a.id) }
+        db.items[a.id] = a
+        engine.save(engine.ticket(), a.id, ItemType.LOGIN, login("A", "changed"))
+        db.items[a.id] = a // An older copy of the row.
+        relock()
+        assertEquals(1, engine.damagedCount(engine.ticket()))
+    }
+
+    @Test fun aLostIndexIsRebuiltFromTheItems() {
+        created("A", "B")
+        for (index in listOf(null, ByteArray(300))) {
+            db.index = index
+            relock()
+            assertEquals(listOf("A", "B"), engine.titles())
+            assertEquals(0, engine.damagedCount(engine.ticket()))
+        }
+    }
+
+    @Test fun aDamagedKeyRecordIsNotCalledAWrongPassword() {
+        created().lock()
+        val slot = db.metas.getValue("password_slot")
+        for (i in listOf(0, 20, 60, slot.size - 1)) {
+            db.metas["password_slot"] = slot.copyOf().also { it[i] = (it[i] + 1).toByte() }
+            expect(VaultError.DAMAGED) { engine.unlock(engine.ticket(), PASSWORD.b()) }
+        }
+        db.metas.remove("password_slot")
+        expect(VaultError.DAMAGED) { engine.unlock(engine.ticket(), PASSWORD.b()) }
+        assertNull(db.metas["attempts"])
+    }
+
+    // Password change
+
+    @Test fun changingThePasswordReplacesTheKeyToo() {
+        created("A", "B")
+        val stolen = MemoryDb().also { it.metas = db.metas.toMutableMap(); it.items = db.items.toMutableMap(); it.index = db.index }
+        val oldRows = db.items.values.map { VaultCrypto.toHex(it.sealed) }
+        engine.saveDraft(engine.ticket(), VaultEngine.Draft(null, ItemType.TEXT, mapOf(Field.TEXT to "half done".b())))
+        expect(VaultError.AUTH) { engine.changePassword(engine.ticket(), OTHER.b(), OTHER.b()) }
+        engine.changePassword(engine.ticket(), PASSWORD.b(), OTHER.b())
+        engine.add("Later")
+        assertTrue(db.items.values.none { VaultCrypto.toHex(it.sealed) in oldRows })
+        engine.lock()
+        expect(VaultError.AUTH) { engine.unlock(engine.ticket(), PASSWORD.b()) }
+        engine.unlock(engine.ticket(), OTHER.b())
+        assertEquals(listOf("A", "B", "Later"), engine.titles())
+        assertEquals("half done", engine.draft(engine.ticket())!!.fields[Field.TEXT]!!.toString(Charsets.UTF_8))
+        // The old key slot, put back over the new data, opens nothing.
+        db.metas["password_slot"] = stolen.metas.getValue("password_slot")
+        engine.lock()
+        engine.unlock(engine.ticket(), PASSWORD.b())
+        assertTrue(engine.titles().isEmpty())
+        assertEquals(3, engine.damagedCount(engine.ticket()))
+    }
+
+    @Test fun anInterruptedPasswordChangeKeepsTheOldPassword() {
+        created("A", "B")
+        for (step in 3..9) { // After the attempt counter's own writes.
+            db.failAfter = step
+            expect(VaultError.STORAGE) { engine.changePassword(engine.ticket(), PASSWORD.b(), OTHER.b()) }
+            db.failAfter = -1
+            relock()
+            assertEquals(listOf("A", "B"), engine.titles())
+            assertEquals(0, engine.check(engine.ticket()))
+        }
+    }
+
+    // Biometrics, with an ordinary key standing in for the phone's
+
+    private val phoneKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+
+    private fun encryptor() = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, phoneKey) }
+    private fun decryptor() = Cipher.getInstance("AES/GCM/NoPadding").apply {
+        init(Cipher.DECRYPT_MODE, phoneKey, GCMParameterSpec(128, engine.biometricNonce()))
+    }
+
+    private fun enableBiometrics() {
+        engine.allowBiometrics(engine.ticket(), PASSWORD.b())
+        engine.enableBiometrics(engine.ticket(), encryptor())
+    }
+
+    @Test fun biometricsNeedThePasswordFirstAndThenOpenTheSameVault() {
+        created("A")
+        expect(VaultError.LOCKED) { engine.enableBiometrics(engine.ticket(), encryptor()) }
+        expect(VaultError.AUTH) { engine.allowBiometrics(engine.ticket(), OTHER.b()) }
+        expect(VaultError.LOCKED) { engine.enableBiometrics(engine.ticket(), encryptor()) }
+        enableBiometrics()
+        expect(VaultError.LOCKED) { engine.enableBiometrics(engine.ticket(), encryptor()) } // One use.
+        engine.lock()
+        engine.unlockWithBiometrics(engine.ticket(), decryptor())
+        assertEquals(listOf("A"), engine.titles())
+    }
+
+    @Test fun aLateBiometricResultCannotReopenTheVault() {
+        created("A")
+        enableBiometrics()
+        engine.lock()
+        val ticket = engine.ticket()
+        val cipher = decryptor()
+        engine.lock() // The app was left while the prompt was open.
+        expect(VaultError.LOCKED) { engine.unlockWithBiometrics(ticket, cipher) }
+        assertFalse(engine.isUnlocked)
+    }
+
+    @Test fun biometricsStopAfterFourteenDaysOrAClockSetBack() {
+        created("A")
+        enableBiometrics()
+        engine.lock()
+        val start = clock.time
+        for (time in listOf(start + VaultEngine.PASSWORD_PERIOD_MS + 1, start - 1)) {
+            clock.time = time
+            assertTrue(engine.status().passwordDue)
+            expect(VaultError.BIOMETRICS) { engine.biometricNonce() }
+        }
+        clock.time = start + VaultEngine.PASSWORD_PERIOD_MS + 1
+        engine.unlock(engine.ticket(), PASSWORD.b())
+        engine.lock()
+        engine.unlockWithBiometrics(engine.ticket(), decryptor())
+        assertTrue(engine.isUnlocked)
+    }
+
+    @Test fun aCancelledKeyIsExplainedOnceAndPasswordChangeTurnsBiometricsOff() {
+        created("A")
+        enableBiometrics()
+        engine.lock()
+        engine.dropBiometrics(byAndroid = true)
+        assertTrue(engine.status().biometricsReset)
+        expect(VaultError.BIOMETRICS) { engine.biometricNonce() }
+        engine.unlock(engine.ticket(), PASSWORD.b())
+        assertFalse(engine.status().biometricsReset)
+        enableBiometrics()
+        engine.changePassword(engine.ticket(), PASSWORD.b(), OTHER.b())
+        assertFalse(engine.status().biometrics)
+    }
+
+    // Settings and drafts
+
+    @Test fun onlyWeakerSettingsNeedThePassword() {
+        created()
+        val ticket = engine.ticket()
+        engine.changeSettings(ticket, VaultSettings(autoLockSeconds = 30, clearSeconds = 15, hideDetails = true), null)
+        expect(VaultError.AUTH) { engine.changeSettings(ticket, VaultSettings(autoLockSeconds = 300), null) }
+        expect(VaultError.AUTH) { engine.changeSettings(ticket, VaultSettings(autoLockSeconds = 30, clearSeconds = 0), OTHER.b()) }
+        expect(VaultError.INVALID) { engine.changeSettings(ticket, VaultSettings(autoLockSeconds = 9_999), PASSWORD.b()) }
+        engine.changeSettings(ticket, VaultSettings(autoLockSeconds = 300, clearSeconds = 0), PASSWORD.b())
+        relock()
+        assertEquals(VaultSettings(300, 0), engine.settings(engine.ticket()))
+        assertEquals(300_000L, engine.remaining())
+        db.metas["settings"] = ByteArray(290) // Altered outside the app: back to the safe defaults.
+        relock()
+        assertEquals(VaultSettings(), engine.settings(engine.ticket()))
+    }
+
+    @Test fun draftsReturnOnlyAfterUnlocking() {
+        created()
+        val id = engine.add("A")
+        engine.saveDraft(engine.ticket(), VaultEngine.Draft(id, ItemType.LOGIN, mapOf(Field.PASSWORD to "half".b())))
+        engine.lock()
+        expect(VaultError.LOCKED) { engine.draft(engine.ticket()) }
+        engine.unlock(engine.ticket(), PASSWORD.b())
+        assertEquals(id, engine.draft(engine.ticket())!!.id)
+        engine.dropDraft(engine.ticket())
+        assertNull(engine.draft(engine.ticket()))
+    }
+
+    // Backup
+
+    private fun backup() = engine.createBackup(engine.ticket(), PASSWORD.b(), OTHER.b())
+
+    @Test fun aBackupRestoresOnAnotherPhoneWithItsOwnPassword() {
+        created("A", "B")
+        val file = backup()
+        val other = newEngine(MemoryStorage())
+        other.offerBackup(file)
+        expect(VaultError.BACKUP_AUTH) { other.openBackup(other.ticket(), PASSWORD.b()) }
+        assertEquals(2, other.openBackup(other.ticket(), OTHER.b()).added)
+        assertEquals(2, other.replaceWithBackup(other.ticket(), "a third password, just for this".b(), false))
+        assertEquals(listOf("A", "B"), other.titles())
+        assertEquals("Teal-Kite-Orbit-52", other.value(other.entries(other.ticket())[0].id))
+        assertFalse(other.hasPendingBackup)
+    }
+
+    @Test fun creatingABackupNeedsTheMasterPassword() {
+        created("A")
+        expect(VaultError.AUTH) { engine.createBackup(engine.ticket(), OTHER.b(), OTHER.b()) }
+    }
+
+    @Test fun mergingSkipsIdenticalKeepsBothVersionsAndIsRepeatable() {
+        created("Same", "Changed", "Gone")
+        val file = backup()
+        val ids = engine.entries(engine.ticket()).associate { it.title to it.id }
+        engine.save(engine.ticket(), ids["Changed"], ItemType.LOGIN, login("Changed", "newer"))
+        engine.delete(engine.ticket(), ids.getValue("Gone"))
+        engine.offerBackup(file)
+        val plan = engine.openBackup(engine.ticket(), OTHER.b())
+        assertEquals(listOf(3, 2, 1, 1), listOf(plan.total, plan.added, plan.identical, plan.conflicts))
+        assertEquals(2, engine.titles().size) // Nothing written yet.
+        assertEquals(2, engine.mergeBackup(engine.ticket()))
+        relock()
+        assertEquals(listOf("Changed", "Changed", "Gone", "Same"), engine.titles())
+        assertEquals("newer", engine.value(ids.getValue("Changed")))
+        engine.offerBackup(file)
+        assertEquals(0, engine.openBackup(engine.ticket(), OTHER.b()).added)
+        assertEquals(0, engine.mergeBackup(engine.ticket()))
+        assertEquals(4, engine.titles().size)
+    }
+
+    @Test fun aFailedMergeOrReplacementLeavesTheVaultAsItWas() {
+        created("A", "B")
+        val file = backup()
+        engine.delete(engine.ticket(), engine.entries(engine.ticket())[0].id)
+        val before = db.everything()
+        for (step in 0..1) {
+            engine.offerBackup(file)
+            engine.openBackup(engine.ticket(), OTHER.b())
+            db.failAfter = step
+            expect(VaultError.STORAGE) { engine.mergeBackup(engine.ticket()) }
+            db.failAfter = -1
+            assertArrayEquals(before, db.everything())
+        }
+        for (step in 0..5) {
+            storage.nextFailsAfter = step
+            expect(VaultError.STORAGE) { engine.replaceWithBackup(engine.ticket(), OTHER.b(), true) }
+            assertArrayEquals(before, db.everything())
+        }
+        storage.nextFailsAfter = -1
+        expect(VaultError.INVALID) { engine.replaceWithBackup(engine.ticket(), OTHER.b(), false) }
+        assertEquals(listOf("B"), engine.titles())
+    }
+
+    @Test fun lockingForgetsAnOpenedBackupButKeepsTheEncryptedFile() {
+        created("A")
+        engine.offerBackup(backup())
+        engine.openBackup(engine.ticket(), OTHER.b())
+        relock()
+        assertTrue(engine.hasPendingBackup)
+        expect(VaultError.MISSING) { engine.mergeBackup(engine.ticket()) }
+    }
+
+    @Test fun brokenBackupsFailClearlyAndChangeNothing() {
+        created("A")
+        val file = backup()
+        val before = db.everything()
+        fun inspect(bytes: ByteArray) = engine.offerBackup(bytes)
+        expect(VaultError.NOT_A_BACKUP) { inspect(ByteArray(0)) }
+        expect(VaultError.NOT_A_BACKUP) { inspect("""{"app":"cliply"}""".b()) }
+        for (size in 12 until file.size step 7) expect(VaultError.BACKUP_DAMAGED) { inspect(file.copyOf(size)) }
+        for (i in 12 until file.size) {
+            expect(VaultError.BACKUP_DAMAGED) { inspect(file.copyOf().also { it[i] = (it[i] + 1).toByte() }) }
+        }
+        expect(VaultError.BACKUP_NEWER) { inspect(file.copyOf().also { it[11] = 2 }) }
+        // Altered on purpose, with a matching digest: still refused by the encryption.
+        fun forge(change: (ByteArray) -> Unit): ByteArray {
+            val body = file.copyOf(file.size - 32).also(change)
+            return body + VaultCrypto.sha256(body)
+        }
+        expect(VaultError.BACKUP_DAMAGED) { inspect(forge { it[12] = 0x7f }) } // 2 TB of memory.
+        expect(VaultError.BACKUP_DAMAGED) { inspect(forge { it[16] = 0x7f }) } // Years of work.
+        engine.offerBackup(forge { it[it.size - 1] = (it[it.size - 1] + 1).toByte() })
+        expect(VaultError.BACKUP_AUTH) { engine.openBackup(engine.ticket(), OTHER.b()) }
+        assertArrayEquals(before.size, db.everything().size)
+        assertEquals(listOf("A"), engine.titles())
+    }
+
+    private fun assertArrayEquals(a: Int, b: Int) = assertEquals(a, b)
+
+    // Password rules and generator
+
+    private fun problem(text: String) = passwords.check(text.b()).problem
+
+    @Test fun passwordRules() {
+        assertEquals(VaultPassword.Problem.SHORT, problem("fourteen chars"))
+        assertNull(problem("fifteen chars ok"))
+        assertNull(problem(PASSWORD))
+        assertNull(problem("correct horse battery staple"))
+        assertNull(problem("mV7-tqRe-94xk-Lup2"))
+        assertNull(problem("\u0d15\u0d47\u0d30\u0d33\u0d02 \u0d2e\u0d34 \u0d15\u0d1f\u0d32\u0d4d \u0d24\u0d4b\u0d23\u0d3f"))
+        assertEquals(15, passwords.check("\uD83E\uDD8A".repeat(15).b()).length) // Emoji count as one.
+        assertEquals(VaultPassword.Problem.LONG, problem("ab c".repeat(65)))
+        for (common in listOf("123456789987654321", "1QAZ2wsx3edc4rfv", "qwertyuiopasdfghjkl")) {
+            assertEquals(VaultPassword.Problem.COMMON, problem(common))
+        }
+        for (pattern in listOf(
+            "aaaaaaaaaaaaaaaaaaaa", "password12345678", "passwordpassword1", "abcabcabcabcabcabc",
+            "abcdefghijklmnopq", "Cliply Vault 2026", "qwertyuiop12345",
+        )) assertNotEquals(pattern, null, problem(pattern))
+    }
+
+    @Test fun generatorHonoursItsOptions() {
+        repeat(200) {
+            val all = String(VaultPassword.generate(20, true, true, true, true, true))
+            assertEquals(20, all.length)
+            assertTrue(all.any(Char::isUpperCase) && all.any(Char::isLowerCase) && all.any(Char::isDigit))
+            assertTrue(all.any { !it.isLetterOrDigit() } && all.none { it in "Il1O0o" })
+            assertTrue(String(VaultPassword.generate(8, false, false, true, false, false)).all(Char::isDigit))
+        }
+        expect(VaultError.INVALID) { VaultPassword.generate(20, false, false, false, false, false) }
+        expect(VaultError.INVALID) { VaultPassword.generate(4, true, true, true, true, false) }
+        // Even spread: 64,000 draws over 10 digits.
+        val counts = IntArray(10)
+        repeat(1_000) { VaultPassword.generate(64, false, false, true, false, false).forEach { counts[it - 48]++ } }
+        assertTrue(counts.all { it in 6_000..6_800 })
+    }
+
+    private companion object {
+        /** The smallest settings a backup may have. */
+        val FAST_BACKUP = KdfParams(19_456, 2, 1)
+    }
+}

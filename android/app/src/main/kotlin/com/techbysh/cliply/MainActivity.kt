@@ -13,6 +13,7 @@ import android.os.Looper
 import android.provider.DocumentsContract
 import android.view.View
 import android.view.WindowInsetsController
+import com.techbysh.cliply.vault.VaultBridge
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -29,6 +30,7 @@ import kotlin.concurrent.thread
  */
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
+    private var vault: VaultBridge? = null
     private val pendingShares = ArrayDeque<Map<String, String?>>()
     private var documentResult: MethodChannel.Result? = null
     private var exportBytes: ByteArray? = null
@@ -45,6 +47,8 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // Before anything else opens on top of it.
+        vault?.onLeave("left")
         if (receiveShare(intent)) channel?.invokeMethod("shareReceived", null)
     }
 
@@ -53,12 +57,42 @@ class MainActivity : FlutterActivity() {
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).apply {
             setMethodCallHandler(::onMethodCall)
         }
+        vault = VaultBridge(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         channel?.setMethodCallHandler(null)
         channel = null
+        vault?.dispose()
+        vault = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    // Private Vault: locks, and covers the screen, the moment Cliply stops being in front.
+
+    override fun onPause() {
+        vault?.onPause()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        vault?.onLeave("left")
+        super.onStop()
+    }
+
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (!isTopResumedActivity) vault?.onPause() // The other app in split screen was touched.
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        vault?.onFocusChanged(hasFocus)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        vault?.onUserInteraction()
     }
 
     private fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -84,6 +118,7 @@ class MainActivity : FlutterActivity() {
             }
             "systemConfirmsCopy" ->
                 result.success(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+            "clipboardHoldsSecret" -> result.success(vault?.clipboardHoldsSecret() == true)
             "applyAppearance" -> {
                 applyAppearance(
                     call.argument<String>("mode").orEmpty(),
@@ -212,6 +247,7 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (vault?.onActivityResult(requestCode, resultCode, data) == true) return
         if (requestCode != REQUEST_EXPORT && requestCode != REQUEST_IMPORT) return
         val result = documentResult ?: return
         val bytes = exportBytes
