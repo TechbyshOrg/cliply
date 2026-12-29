@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 
+import 'vault_support.dart';
+
 int _boxes = 0;
 
 /// An in-memory box, so widget tests need no file access.
@@ -46,6 +48,9 @@ class FlakyBox implements Box<Item> {
   Future<Iterable<int>> addAll(Iterable<Item> values) =>
       _write(() => _inner.addAll(values));
   @override
+  Future<void> compact() async => compactions++;
+  int compactions = 0;
+  @override
   Future<void> put(dynamic key, Item value) =>
       _write(() => _inner.put(key, value));
   @override
@@ -66,6 +71,8 @@ class FakePlatform {
           return shares.isEmpty ? null : shares.removeAt(0);
         case 'systemConfirmsCopy':
           return systemConfirmsCopy;
+        case 'clipboardHoldsSecret':
+          return clipboardHoldsSecret;
         case 'appVersion':
           return '1.3.0 (6)';
         case 'exportFile':
@@ -96,6 +103,7 @@ class FakePlatform {
   final List<Map<String, String?>> shares = [];
   String? clipboard;
   bool systemConfirmsCopy = false;
+  bool clipboardHoldsSecret = false;
   Uint8List? exported;
   Uint8List? fileToPick;
 
@@ -117,12 +125,20 @@ class FakePlatform {
 
 /// The running app plus handles to everything behind it.
 class Harness {
-  Harness(this.tester, this.box, this.store, this.prefsBox, this.platform);
+  Harness(
+    this.tester,
+    this.box,
+    this.store,
+    this.prefsBox,
+    this.platform,
+    this.vault,
+  );
   final WidgetTester tester;
   final FlakyBox box;
   final ClipStore store;
   final Box<dynamic> prefsBox;
   final FakePlatform platform;
+  final FakeVault vault;
   final DraftStore drafts = DraftStore.memory();
 
   static Future<Harness> start(
@@ -132,6 +148,7 @@ class Harness {
     Map<String, String?>? share,
     List<Map<String, String?>> moreShares = const [],
     ClipDraft? draft,
+    void Function(FakeVault vault)? vault,
   }) async {
     final inner = await memoryBox<Item>();
     for (final item in items) {
@@ -142,7 +159,16 @@ class Harness {
     final box = FlakyBox(inner);
     final platform = FakePlatform(tester)
       ..shares.addAll([?share, ...moreShares]);
-    final harness = Harness(tester, box, ClipStore(box), prefsBox, platform);
+    final fake = FakeVault(tester);
+    vault?.call(fake);
+    final harness = Harness(
+      tester,
+      box,
+      ClipStore(box),
+      prefsBox,
+      platform,
+      fake,
+    );
     harness.drafts.save(draft);
     await harness.launch();
     return harness;

@@ -150,6 +150,20 @@ class ClipStore extends ChangeNotifier {
     return deleted;
   }
 
+  /// Deletes a clip for good, if it still has exactly this [content]. Rewrites
+  /// the file as well, because deleting alone leaves the text in it.
+  Future<bool> purge(dynamic key, String content) async {
+    if (_box.get(key)?.content != content) return false;
+    await _box.delete(key);
+    notifyListeners();
+    try {
+      await _box.compact();
+    } catch (_) {
+      // The clip is gone from the app; Hive compacts again later by itself.
+    }
+    return true;
+  }
+
   /// Restores a deleted clip exactly, once. Repeated calls are ignored.
   Future<void> restore(DeletedClip deleted) async {
     final occupant = _box.get(deleted.storageKey);

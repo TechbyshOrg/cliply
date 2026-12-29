@@ -4,6 +4,7 @@ import 'package:cliply/data/clip_store.dart';
 import 'package:cliply/logic/clip_query.dart';
 import 'package:cliply/platform/platform_bridge.dart';
 import 'package:cliply/theme/app_theme.dart';
+import 'package:cliply/vault/vault_entry_point.dart';
 import 'package:cliply/widgets/cliply_logo.dart';
 import 'package:cliply/widgets/feedback.dart';
 import 'package:cliply/widgets/option_sheet.dart';
@@ -45,11 +46,13 @@ class SettingsPage extends StatefulWidget {
     required this.store,
     required this.prefs,
     required this.platform,
+    required this.vault,
   });
 
   final ClipStore store;
   final AppPrefs prefs;
   final PlatformBridge platform;
+  final VaultController vault;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -210,6 +213,23 @@ class _SettingsPageState extends State<SettingsPage> {
               listenable: Listenable.merge([store, prefs]),
               builder: (context, _) => ListView(
                 children: [
+                  const _Heading('Private Vault'),
+                  ListTile(
+                    leading: const Icon(Icons.lock_outline_rounded),
+                    title: const Text('Private Vault'),
+                    subtitle: const Text(
+                      'Encrypted logins, Wi-Fi details and private text',
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => openVault(context, widget.vault),
+                  ),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.visibility_outlined),
+                    title: const Text('Show on home screen'),
+                    subtitle: const Text('Lock button at the top'),
+                    value: prefs.showVault,
+                    onChanged: prefs.setShowVault,
+                  ),
                   const _Heading('Appearance'),
                   ListTile(
                     leading: const Icon(Icons.contrast_rounded),
@@ -260,7 +280,9 @@ class _SettingsPageState extends State<SettingsPage> {
                       child: Text(
                         'Your clips are stored on this device. If Android '
                         'backup is on, it also includes saved clips and '
-                        'settings, but not unfinished drafts.',
+                        'settings, but not unfinished drafts or Private '
+                        'Vault. Export and import leave the vault out too; it '
+                        'has its own encrypted backup.',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ),

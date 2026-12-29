@@ -79,6 +79,16 @@ class PlatformBridge {
     }
   }
 
+  /// Whether the app that filled the clipboard marked it as sensitive. Looks
+  /// only at the mark, not at the text.
+  static Future<bool> clipboardHoldsSecret() async {
+    try {
+      return await _channel.invokeMethod<bool>('clipboardHoldsSecret') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Matches Android's own surfaces to the theme: the navigation bar now, and the
   /// launch screen from the next start (Android 12 and later).
   Future<void> applyAppearance({

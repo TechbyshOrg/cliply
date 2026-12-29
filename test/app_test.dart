@@ -785,6 +785,8 @@ void main() {
       clip(1, 'A', 'a'),
       clip(1, 'C', 'c'),
     ], now: DateTime(2026));
+    await tester.scrollUntilVisible(find.text('Import clips'), 100);
+    await tester.pumpAndSettle();
     await app.tap('Import clips');
     expect(find.text('Import 1 clip?'), findsOneWidget);
     expect(find.textContaining('1 clip already saved'), findsOneWidget);

@@ -12,6 +12,7 @@ import 'package:cliply/pages/settings_page.dart';
 import 'package:cliply/pages/use_template_page.dart';
 import 'package:cliply/platform/platform_bridge.dart';
 import 'package:cliply/theme/app_theme.dart';
+import 'package:cliply/vault/vault_entry_point.dart';
 import 'package:cliply/widgets/bottom_bar.dart';
 import 'package:cliply/widgets/clip_card.dart';
 import 'package:cliply/widgets/cliply_logo.dart';
@@ -26,11 +27,13 @@ class HomePage extends StatefulWidget {
     required this.store,
     required this.prefs,
     required this.platform,
+    required this.vault,
   });
 
   final ClipStore store;
   final AppPrefs prefs;
   final PlatformBridge platform;
+  final VaultController vault;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -152,6 +155,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _receiveShare() async {
+    // Android has already locked it; shared text must never open on top of it.
+    widget.vault.dismiss();
     // More than one can arrive while the app is still starting.
     while (true) {
       final shared = await widget.platform.takeSharedText();
@@ -222,7 +227,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _pasteNewClip() async {
-    final text = await readClipboard(context);
+    final text = await readClipboard(
+      context,
+      onSaveToVault: () => openVault(context, widget.vault, pasteIntoNew: true),
+    );
     if (text == null || !mounted) return;
     await _openEditor(
       isIncomingShare: true,
@@ -263,6 +271,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _change(() => _store.update(key, isPinned: !item.pinned));
       case ClipAction.favorite:
         _change(() => _store.update(key, isFavorite: !item.favorite));
+      case ClipAction.moveToVault:
+        _moveToVault(key, item);
       case ClipAction.delete:
         _delete(key, item);
     }
@@ -288,6 +298,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       return false;
     }
   }
+
+  /// The vault makes its own copy first and only then calls back to remove the
+  /// clip, which it can do only if the clip hasn't changed.
+  Future<void> _moveToVault(Object? key, Item item) => openVault(
+    context,
+    widget.vault,
+    import: VaultImport(
+      title: item.title,
+      text: item.content,
+      removeSource: () => _store.purge(key, item.content),
+    ),
+  );
 
   Future<void> _delete(Object? key, Item item) async {
     final label = displayLabel(item);
@@ -364,6 +386,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ],
         ),
         actions: [
+          if (prefs.showVault)
+            IconButton(
+              tooltip: 'Private Vault',
+              icon: const Icon(Icons.lock_outline_rounded),
+              onPressed: () => openVault(context, widget.vault),
+            ),
           if (!_store.isEmpty) ...[
             if (createOnTop) ...[
               FilledButton.icon(
@@ -401,6 +429,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   store: _store,
                   prefs: prefs,
                   platform: widget.platform,
+                  vault: widget.vault,
                 ),
               ),
             ),

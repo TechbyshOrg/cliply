@@ -4,6 +4,7 @@ import 'package:cliply/pages/home_page.dart';
 import 'package:cliply/pages/storage_error_page.dart';
 import 'package:cliply/platform/platform_bridge.dart';
 import 'package:cliply/theme/app_theme.dart';
+import 'package:cliply/vault/vault_entry_point.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,6 +17,10 @@ Future<void> main() async {
     yield LicenseEntryWithLineBreaks([
       'Inter',
     ], await rootBundle.loadString('assets/fonts/Inter-OFL.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'Bouncy Castle',
+      'SecLists',
+    ], await rootBundle.loadString('assets/licences/vault.txt'));
   });
 
   String? directory;
@@ -47,6 +52,7 @@ class CliplyApp extends StatefulWidget {
     required this.prefs,
     required this.platform,
     this.storageDirectory,
+    this.vault,
   });
 
   /// Null when the clip database could not be opened.
@@ -55,12 +61,16 @@ class CliplyApp extends StatefulWidget {
   final PlatformBridge platform;
   final String? storageDirectory;
 
+  /// Replaced in tests.
+  final VaultController? vault;
+
   @override
   State<CliplyApp> createState() => _CliplyAppState();
 }
 
 class _CliplyAppState extends State<CliplyApp> {
   late ClipStore? _store = widget.store;
+  late final VaultController _vault = widget.vault ?? VaultController();
 
   @override
   Widget build(BuildContext context) {
@@ -90,6 +100,7 @@ class _CliplyAppState extends State<CliplyApp> {
               store: store,
               prefs: widget.prefs,
               platform: widget.platform,
+              vault: _vault,
             ),
     );
   }

@@ -46,7 +46,26 @@ Future<bool> copyText(
 
 /// Reads plain text only when the user asks for it. Returns null after telling
 /// the user why nothing was pasted.
-Future<String?> readClipboard(BuildContext context) async {
+///
+/// Text marked as a secret, by Private Vault or by a password app, is only read
+/// after a warning, because clips aren't encrypted. [onSaveToVault] offers the
+/// vault instead.
+Future<String?> readClipboard(
+  BuildContext context, {
+  VoidCallback? onSaveToVault,
+}) async {
+  if (await PlatformBridge.clipboardHoldsSecret()) {
+    if (!context.mounted) return null;
+    switch (await _askAboutSecret(context, onSaveToVault != null)) {
+      case _SecretChoice.vault:
+        onSaveToVault!();
+        return null;
+      case _SecretChoice.clip:
+        break;
+      case null:
+        return null;
+    }
+  }
   String? text;
   var failed = false;
   try {
@@ -65,6 +84,38 @@ Future<String?> readClipboard(BuildContext context) async {
   }
   return null;
 }
+
+enum _SecretChoice { vault, clip }
+
+Future<_SecretChoice?> _askAboutSecret(BuildContext context, bool offerVault) =>
+    showDialog<_SecretChoice>(
+      context: context,
+      builder: (context) {
+        void choose([_SecretChoice? choice]) => Navigator.pop(context, choice);
+        return AlertDialog(
+          scrollable: true,
+          title: const Text('This looks like a secret'),
+          content: Text(
+            'The app it was copied from marked this text as sensitive. Clips '
+            'aren’t encrypted${offerVault ? ', so save it in Private Vault '
+                      'instead.' : '. Private Vault is a safer place for it.'}',
+          ),
+          actionsOverflowButtonSpacing: 4,
+          actions: [
+            TextButton(onPressed: choose, child: const Text('Cancel')),
+            TextButton(
+              onPressed: () => choose(_SecretChoice.clip),
+              child: const Text('Save in a normal clip anyway'),
+            ),
+            if (offerVault)
+              FilledButton(
+                onPressed: () => choose(_SecretChoice.vault),
+                child: const Text('Save to vault'),
+              ),
+          ],
+        );
+      },
+    );
 
 /// Runs a platform action and reports its failure message, if any.
 Future<T?> guardPlatform<T>(
@@ -90,6 +141,7 @@ Future<bool> confirm(
   final scheme = Theme.of(context).colorScheme;
   final result = await showDialog<bool>(
     context: context,
+    useRootNavigator: false, // Inside the vault, it must close with the vault.
     builder: (context) => AlertDialog(
       scrollable: true,
       title: Text(title),

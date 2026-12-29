@@ -74,6 +74,10 @@ class AppPrefs extends ChangeNotifier {
   bool get isGrid => _read('grid') == true;
   Future<bool> setGrid(bool grid) => _write('grid', grid);
 
+  /// The lock button on the home screen. Settings always has a way in.
+  bool get showVault => _read('showVault') != false;
+  Future<bool> setShowVault(bool show) => _write('showVault', show);
+
   ClipDraft? get draft => _drafts.draft;
   void saveDraft(ClipDraft? draft) => _drafts.save(draft);
 }

@@ -8,7 +8,17 @@ import 'package:cliply/theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-enum ClipAction { copy, use, openLink, edit, share, pin, favorite, delete }
+enum ClipAction {
+  copy,
+  use,
+  openLink,
+  edit,
+  share,
+  pin,
+  favorite,
+  moveToVault,
+  delete,
+}
 
 typedef ClipActionHandler = void Function(Object? clipKey, ClipAction action);
 
@@ -385,6 +395,13 @@ class _CardMenu extends StatelessWidget {
           item.favorite ? Icons.star_rounded : Icons.star_outline_rounded,
           item.favorite ? 'Remove from favorites' : 'Add to favorites',
         ),
+        // A template's blanks have no use in the vault.
+        if (type != ClipType.template)
+          entry(
+            ClipAction.moveToVault,
+            Icons.lock_outline_rounded,
+            'Move to vault',
+          ),
         entry(
           ClipAction.delete,
           Icons.delete_outline_rounded,
