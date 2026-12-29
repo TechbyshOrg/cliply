@@ -559,6 +559,32 @@ class VaultTest {
         assertFalse(other.hasPendingBackup)
     }
 
+    /** Written by a separate Python program from docs/vault-backup-format.md. Keeps version 1 readable. */
+    @Test fun aBackupWrittenFromTheDocumentedFormatOpens() {
+        val file = java.util.Base64.getDecoder().decode(
+            "Q0xJUExZVkFVTFQBAABMAAAAAAIBAAECAwQFBgcICQoLDA0ODwEAAQIDBAUGBwgJCgscnDlKjIADdnB8QrYHkH8B7nE3xYNL" +
+            "gFcJOHGJ/7PWzuh6KdSzXz5ygcHTuTN8zbH6lbvDweS/c1tN1VBig/4pRHDnFmcxnSXZedYj8cuhortglQrEqtGqVKmg7kbX" +
+            "fFtdfRlsY2imlnRLR7mO3124joCeN+HwDZeA5HMEoGLajKMbrWRuvTU+4jhFMUkPx8Ot8aFQg+ZnVEJmCnTKiVx+LKe7wPUp" +
+            "L7F9EB0C5Re4fhD7zydp6+L6reIBM4Lys/r/0sHXhRPmzyQ3LdU3u2pbr57WMfBMmJ+z/05YVdAOILoCwCP9ga+cihMvDrdd" +
+            "YS8eOXSpsuOCpA0jYqZRwOPoQWKNy2LIUl03SpZlHGqm+oA6yyyat1xznG5kuO2FkRPEuxCSNKRM2AhryRBRCLXmnrPUOZ1b" +
+            "CIcCTuVYrpLTglSiokJsdwbrBc/uuVe04sFTdEIWEThdJgvEMwObRr6TNEHQyRSFtjroPTv8uaCNPARjMznUOCECpfKHSCnW" +
+            "ZylVZq8c/Z0Qy1wGe8tPQGxdhm2/2qZYql6OErfsKKYoBeSHThD5md9FhNza4rAkIU63nXwL/fHCDvrZ+lZibdXHSHClSTyw" +
+            "dAy1gKSJ6Z4upQpXyInR+RdNpcu6FGREIKs6nYSU0r1/HEv665FWmNz+R6aBJJnHPaUaRwT4ST9wISgKSsX8atxdq183BkGb" +
+            "4bKzdrT6C8fuYqQO2UmcbGxYuUSewq9vxx3xukxin9XPJw=="
+        )
+        // The file was made with the accent as a separate character.
+        val content = VaultBackup.read(file, "caf\u00e9 lantern tidal fox".b())
+        assertEquals(1_798_000_000_000L, content.created)
+        assertEquals(listOf(ItemType.LOGIN, ItemType.WIFI, ItemType.TEXT), content.items.map { it.type })
+        val (login, wifi, text) = content.items
+        assertEquals("00000000000000000000000000000001", login.id)
+        assertEquals(1000L to 2000L, login.created to login.updated)
+        assertEquals("fictional-p\u00e4ssword-1", login[Field.PASSWORD]!!.toString(Charsets.UTF_8))
+        assertEquals("Guest 5G", wifi[Field.NETWORK]!!.toString(Charsets.UTF_8))
+        assertEquals("Line one\nLine two", text[Field.TEXT]!!.toString(Charsets.UTF_8))
+        expect(VaultError.BACKUP_AUTH) { VaultBackup.read(file, OTHER.b()) }
+    }
+
     @Test fun creatingABackupNeedsTheMasterPassword() {
         created("A")
         expect(VaultError.AUTH) { engine.createBackup(engine.ticket(), OTHER.b(), OTHER.b()) }

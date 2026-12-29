@@ -82,6 +82,13 @@ android {
             }
         }
     }
+
+    // Parts of Bouncy Castle that its Argon2id code never reads.
+    packaging.resources.excludes += setOf(
+        "META-INF/versions/*/OSGI-INF/MANIFEST.MF",
+        "META-INF/services/java.security.Provider",
+        "org/bouncycastle/**.properties",
+    )
 }
 
 // Device tests uninstall the app they test, so they only exist for the preview build.
