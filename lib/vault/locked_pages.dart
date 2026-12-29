@@ -174,8 +174,12 @@ class _LockedPageState extends State<LockedPage> {
           focusNode: _focus,
           secret: true,
           enabled: wait == null,
-          // With biometrics on, the keyboard would only cover the prompt.
-          autofocus: !status.canUseBiometrics && wait == null,
+          // The keyboard would only cover the biometric prompt, or get in the way
+          // of leaving to paste what was just copied.
+          autofocus:
+              !status.canUseBiometrics &&
+              wait == null &&
+              _vault.clip.value == null,
           action: TextInputAction.done,
           autofillHints: const [AutofillHints.password],
           error: _error,

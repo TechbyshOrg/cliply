@@ -341,6 +341,7 @@ class _SecretRowState extends State<SecretRow> {
           )
         else
           Semantics(
+            container: true,
             button: true,
             label: value == null ? 'Show $name for 10 seconds' : 'Hide $name',
             onTap: _toggle,

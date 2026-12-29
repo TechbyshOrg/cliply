@@ -446,6 +446,7 @@ void main() {
       expect(find.text('Vault is locked'), findsOneWidget);
       expect(find.text('Password copied and vault locked.'), findsOneWidget);
       expect(find.textContaining('when you come back'), findsOneWidget);
+      expect(tester.testTextInput.isVisible, isFalse);
       expect(app.vault.copied, 'Teal-Kite-Orbit-52');
     });
 
