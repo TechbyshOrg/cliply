@@ -229,7 +229,7 @@ class VaultController extends ChangeNotifier {
     if (now != session) throw const VaultFailure('locked');
     final password = setupPassword;
     _reset(VaultPhase.open);
-    setupPassword = password;
+    if (status.biometricKind != null) setupPassword = password;
     entries = loaded;
     damaged = unreadable;
     settings = loadedSettings;
@@ -443,6 +443,13 @@ class VaultController extends ChangeNotifier {
     restoring = null;
     notice = 'The vault was deleted.';
     await _refresh();
+  }
+
+  /// The clipboard is read once. Unlocking again must not add another item.
+  bool takePaste() {
+    final paste = pasteIntoNew;
+    pasteIntoNew = false;
+    return paste;
   }
 
   String? takeNotice() {

@@ -9,11 +9,14 @@ package com.techbysh.cliply.vault
  * Footer: SHA-256 of everything before it, which tells a damaged file from a wrong password.
  */
 internal object VaultBackup {
-    const val MAX_BYTES = 40 * 1024 * 1024
+    const val MAX_BYTES = 24 * 1024 * 1024
     private val MAGIC = "CLIPLYVAULT".toByteArray(Charsets.US_ASCII)
     private const val FORMAT = 1
     private const val HEADER_BYTES = 11 + 1 + 4 + 4 + 1 + VaultCrypto.SALT_BYTES
     private const val DIGEST_BYTES = 32
+
+    /** Lets another kind of file be refused before the rest of it is read. */
+    fun startsLike(bytes: ByteArray) = bytes.size >= MAGIC.size && bytes.copyOf(MAGIC.size).contentEquals(MAGIC)
 
     class Content(val created: Long, val items: List<VaultItem>) {
         fun wipe() = items.forEach(VaultItem::wipe)
@@ -37,6 +40,7 @@ internal object VaultBackup {
             item.encode(body)
             item.wipe()
             count++
+            if (body.size > MAX_BYTES) fail(VaultError.TOO_LARGE)
         }
         val list = body.finish()
         val plain = Writer().run {
@@ -64,7 +68,7 @@ internal object VaultBackup {
 
     /** Checks everything that can be checked without the password. */
     fun inspect(file: ByteArray): KdfParams {
-        if (file.size < MAGIC.size + 1 || !file.copyOf(MAGIC.size).contentEquals(MAGIC)) {
+        if (file.size < MAGIC.size + 1 || !startsLike(file)) {
             fail(VaultError.NOT_A_BACKUP)
         }
         val format = file[MAGIC.size].toInt() and 0xff

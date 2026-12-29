@@ -296,7 +296,10 @@ class FakeVault {
       case 'changeSettings':
         final weaker =
             (args['autoLock']! as int) > (settings['autoLock']! as int) ||
-            (args['clear'] == 0 && settings['clear'] != 0);
+            (args['clear'] == 0 && settings['clear'] != 0) ||
+            (settings['lockAfterCopy'] == true &&
+                args['lockAfterCopy'] != true) ||
+            (settings['tapToReveal'] != true && args['tapToReveal'] == true);
         if (weaker) _check(args['password'] ?? const <int>[]);
         for (final key in settings.keys.toList()) {
           if (args.containsKey(key)) settings[key] = args[key];

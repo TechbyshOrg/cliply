@@ -13,6 +13,9 @@ interface VaultDb {
 
     /** Every row's id and revision, without its content. */
     fun revisions(): Map<String, Long>
+
+    /** Total size of the encrypted items. */
+    fun itemBytes(): Long
     fun item(id: String): StoredItem?
     fun putItem(item: StoredItem)
     fun deleteItem(id: String)

@@ -129,6 +129,12 @@ class SqliteVaultStorage(context: Context) : VaultStorage {
             }
         }
 
+        override fun itemBytes(): Long = guarded {
+            sqlite.rawQuery("SELECT TOTAL(LENGTH(data)) FROM items", null).use {
+                if (it.moveToFirst()) it.getLong(0) else 0
+            }
+        }
+
         override fun item(id: String): StoredItem? = guarded {
             sqlite.rawQuery("SELECT revision, data FROM items WHERE id = ?", arrayOf(id)).use {
                 if (it.moveToFirst()) StoredItem(id, it.getLong(0), it.getBlob(1)) else null

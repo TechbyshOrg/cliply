@@ -26,7 +26,7 @@ The first 37 bytes, magic to salt, are the header.
 
 ## Opening a file
 
-1. Refuse a file over 40 MB, with another magic, or with a later format number.
+1. Refuse a file over 24 MB, with another magic, or with a later format number.
 2. Compare the digest. A mismatch means damage in storage or transfer. It is not a security check,
    because anyone can recompute it; step 5 is.
 3. Refuse settings outside 19456 to 131072 KiB, 2 to 12 iterations or 1 to 4 lanes. This comes

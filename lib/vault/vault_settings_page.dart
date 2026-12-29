@@ -24,7 +24,10 @@ class VaultSettingsPage extends StatelessWidget {
     final old = vault.settings;
     int span(int seconds) => seconds == 0 ? 1 << 30 : seconds;
     final weaker =
-        next.autoLock > old.autoLock || span(next.clear) > span(old.clear);
+        next.autoLock > old.autoLock ||
+        span(next.clear) > span(old.clear) ||
+        (old.lockAfterCopy && !next.lockAfterCopy) ||
+        (next.tapToReveal && !old.tapToReveal);
     if (!weaker) {
       await guardVault(context, () => vault.changeSettings(next));
       return;
@@ -32,7 +35,7 @@ class VaultSettingsPage extends StatelessWidget {
     await confirmWithPassword(
       context,
       title: 'Confirm it’s you',
-      message: 'This keeps your items or copied text available for longer.',
+      message: 'This makes your items or copied text easier to see or use.',
       confirmLabel: 'Change',
       action: (password) => vault.changeSettings(next, password: password),
     );

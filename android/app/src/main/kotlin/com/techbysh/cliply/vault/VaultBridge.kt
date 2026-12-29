@@ -43,6 +43,7 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
     private var documentResult: MethodChannel.Result? = null
     private var backup: ByteArray? = null
     private var disposed = false
+    private var pausedByPrompt = false
 
     private inner class AndroidClock : VaultClock {
         private val boots = Settings.Global.getInt(activity.contentResolver, Settings.Global.BOOT_COUNT, 0).toLong()
@@ -59,7 +60,16 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
 
     fun onPause() {
         // Some phones pause the app while their biometric prompt is showing. Stopping still locks.
-        if (!biometrics.isPrompting) onLeave("left")
+        if (biometrics.isPrompting) pausedByPrompt = true else onLeave("left")
+    }
+
+    fun onResume() {
+        pausedByPrompt = false
+    }
+
+    /** If the app didn't come back with the end of the prompt, it was left in the meantime. */
+    private fun onPromptClosed() {
+        main.postDelayed({ if (pausedByPrompt && !disposed && !biometrics.isPrompting) onLeave("left") }, 1000)
     }
 
     fun onLeave(reason: String) {
@@ -198,9 +208,7 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
             }
             "edit" -> work(call, result, ticket) { engine.item(ticket, call.text("id")).fields.mapKeys { it.key.key } }
             "save" -> work(call, result) {
-                engine.save(ticket, call.argument("id"), ItemType.named(call.text("type")), call.fields()).also {
-                    engine.dropDraft(ticket)
-                }
+                engine.save(ticket, call.argument("id"), ItemType.named(call.text("type")), call.fields())
             }
             "import" -> work(call, result) { engine.import(ticket, ItemType.TEXT, call.fields()) }
             "delete" -> work(call, result) { engine.delete(ticket, call.text("id")) }
@@ -316,7 +324,7 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
                     ticket != null && ticket != engine.ticket() -> result.error("locked", null, null)
                     else -> result.success(outcome.getOrNull())
                 }
-                if (engine.isUnlocked) watchIdle()
+                if (engine.isUnlocked) watchIdle() else main.removeCallbacks(idle)
             }
         }
     }
@@ -394,7 +402,8 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
                 outcome.exceptionOrNull()?.let { return@post result.report(it) }
                 val cipher = outcome.getOrNull() ?: return@post result.error("biometrics", missing, null)
                 if (ticket != engine.ticket()) return@post result.error("locked", null, null)
-                biometrics.prompt(title, cancel, cipher, onReleased) { failure ->
+                biometrics.prompt(title, cancel, cipher, { onPromptClosed(); onReleased(it) }) { failure ->
+                    onPromptClosed()
                     result.error("biometrics", failure.name.lowercase(), null)
                 }
             }
@@ -442,7 +451,11 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
 
     fun onActivityResult(request: Int, resultCode: Int, data: Intent?): Boolean {
         if (request != REQUEST_SAVE && request != REQUEST_OPEN) return false
-        val result = documentResult ?: return true
+        val result = documentResult ?: run {
+            // Android closed Cliply while the picker was open, and the prepared backup went with it.
+            if (request == REQUEST_SAVE) data?.data?.let(::removeIfEmpty)
+            return true
+        }
         val bytes = backup
         documentResult = null
         backup = null
@@ -473,14 +486,27 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
 
     /** Success means that the file was read back from where it was saved and is identical. */
     private fun write(uri: Uri, bytes: ByteArray) {
+        var opened = false
         try {
             val stream = activity.contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
+            opened = true
             stream.use { it.write(bytes) }
             if (!read(uri).contentEquals(bytes)) throw IOException()
-        } catch (_: Exception) {
-            // An incomplete file must not look like a usable backup.
-            runCatching { DocumentsContract.deleteDocument(activity.contentResolver, uri) }
+        } catch (_: Throwable) { // Running out of memory while reading back counts too.
+            // An incomplete file must not look like a usable backup. A file that was never opened
+            // may be an older backup the person chose to replace, and is still good.
+            if (opened) runCatching { DocumentsContract.deleteDocument(activity.contentResolver, uri) }
+            else removeIfEmpty(uri)
             fail(VaultError.STORAGE)
+        }
+    }
+
+    /** Removes the empty file the picker made, but never one that has something in it. */
+    private fun removeIfEmpty(uri: Uri) {
+        worker.value.execute {
+            runCatching {
+                if (read(uri).isEmpty()) DocumentsContract.deleteDocument(activity.contentResolver, uri)
+            }
         }
     }
 
@@ -489,11 +515,16 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
         return stream.use { input ->
             val output = ByteArrayOutputStream()
             val buffer = ByteArray(64 * 1024)
+            var checked = false
             while (true) {
                 val count = input.read(buffer)
                 if (count == -1) break
                 output.write(buffer, 0, count)
                 if (output.size() > VaultBackup.MAX_BYTES) fail(VaultError.NOT_A_BACKUP)
+                if (!checked && output.size() >= 64) {
+                    if (!VaultBackup.startsLike(output.toByteArray())) fail(VaultError.NOT_A_BACKUP)
+                    checked = true
+                }
             }
             output.toByteArray()
         }

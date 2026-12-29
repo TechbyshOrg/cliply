@@ -467,6 +467,7 @@ class _NewPasswordFieldsState extends State<NewPasswordFields> {
     if (text == _checked) return; // Only the cursor moved.
     _checked = text;
     _report();
+    unawaited(widget.vault.api.touch().catchError((_) {})); // Still in use.
     try {
       final verdict = await widget.vault.api.checkPassword(text);
       if (mounted && _checked == text) {

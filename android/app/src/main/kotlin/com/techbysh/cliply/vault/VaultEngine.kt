@@ -158,7 +158,7 @@ class VaultEngine(
             storage.replace { db ->
                 Scope(ticket, fresh, key, db).commit {
                     db.putMeta(PASSWORD_SLOT, slot)
-                    db.putMeta(LAST_PASSWORD, number(clock.wall()))
+                    passwordEntered(db)
                     val scope = Scope(ticket, fresh, key, db)
                     fresh.entries = items.withIndex().associate { (i, item) ->
                         item.id to scope.write(item, i + 1L)
@@ -195,7 +195,7 @@ class VaultEngine(
     fun unlock(ticket: Long, password: ByteArray) {
         val db = storage.open()
         val (vaultId, key) = tryPassword(db, password)
-        db.putMeta(LAST_PASSWORD, number(clock.wall()))
+        passwordEntered(db)
         db.putMeta(BIOMETRIC_RESET, null)
         begin(ticket, load(db, vaultId, key))
     }
@@ -266,7 +266,7 @@ class VaultEngine(
     fun confirmPassword(ticket: Long, password: ByteArray) = open(ticket) {
         val (_, key) = tryPassword(db, password)
         key.fill(0)
-        db.putMeta(LAST_PASSWORD, number(clock.wall()))
+        passwordEntered(db)
         ensure(ticket)
         session.touchNow()
     }
@@ -303,9 +303,16 @@ class VaultEngine(
     // Biometrics. The phone's Keystore does the encryption; see VaultBiometrics.
 
     private fun passwordDue(db: VaultDb): Boolean {
+        val now = clock.wall()
         val last = db.meta(LAST_PASSWORD)?.let { Reader(it).i64() } ?: return true
-        // A clock set back must not extend the period.
-        return clock.wall() - last !in 0..PASSWORD_PERIOD_MS
+        val seen = db.meta(LAST_SEEN)?.let { Reader(it).i64() } ?: last
+        // A clock set back must not extend the period. Small corrections are normal.
+        return now - last !in 0..PASSWORD_PERIOD_MS || now < seen - CLOCK_SLACK_MS
+    }
+
+    private fun passwordEntered(db: VaultDb) = db.transaction {
+        db.putMeta(LAST_PASSWORD, number(clock.wall()))
+        db.putMeta(LAST_SEEN, number(clock.wall()))
     }
 
     /** Requires [confirmPassword] with the same ticket, once for each use. */
@@ -349,6 +356,8 @@ class VaultEngine(
         reader.bytes()
         cipher.updateAAD(aad(Kind.BIOMETRIC_SLOT, vaultId))
         val key = cipher.doFinal(reader.bytes())
+        val seen = db.meta(LAST_SEEN)?.let { Reader(it).i64() } ?: 0
+        db.putMeta(LAST_SEEN, number(maxOf(seen, clock.wall())))
         begin(ticket, load(db, vaultId, key))
     }
 
@@ -393,7 +402,8 @@ class VaultEngine(
         val now = clock.wall()
         val created = id?.let { read(it) }?.run { wipe(); created } ?: now
         val item = VaultItem.validated(id ?: newId(), type, created, now, fields)
-        store(listOf(item))
+        // Together with its draft, which would otherwise come back as a second copy.
+        store(listOf(item)) { db.putMeta(DRAFT, null) }
         item.id
     }
 
@@ -433,12 +443,15 @@ class VaultEngine(
     }
 
     /** Saves [items] and the index together, then proves that they can be read. */
-    private fun Scope.store(items: List<VaultItem>) {
+    private fun Scope.store(items: List<VaultItem>, alongside: () -> Unit = {}) {
         val entries = LinkedHashMap(session.entries)
         var revision = maxOf(db.revisions().values.maxOrNull() ?: 0, entries.values.maxOfOrNull { it.revision } ?: 0)
         commit {
             for (item in items) entries[item.id] = write(item, ++revision)
+            // Keeps every vault small enough to back up and restore on a phone with little memory.
+            if (db.itemBytes() > MAX_TOTAL_BYTES) fail(VaultError.TOO_LARGE)
             writeIndex(entries)
+            alongside()
         }
         session.entries = entries
         session.damaged -= items.map { it.id }.toSet()
@@ -748,8 +761,10 @@ class VaultEngine(
 
     companion object {
         const val MAX_ITEMS = 5_000
+        const val MAX_TOTAL_BYTES = 16L * 1024 * 1024
         const val FREE_ATTEMPTS = 5
         const val PASSWORD_PERIOD_MS = 14L * 24 * 60 * 60 * 1000
+        const val CLOCK_SLACK_MS = 60L * 60 * 1000
         private const val RECORD_VERSION = 1
         private const val SLOT_HEADER_BYTES = VaultCrypto.ID_BYTES + 9 + VaultCrypto.SALT_BYTES
         private const val DIGEST_BYTES = 32
@@ -758,6 +773,7 @@ class VaultEngine(
         private const val BIOMETRIC_SLOT = "biometric_slot"
         private const val BIOMETRIC_RESET = "biometric_reset"
         private const val LAST_PASSWORD = "last_password"
+        private const val LAST_SEEN = "last_seen"
         private const val LAST_BACKUP = "last_backup"
         private const val ATTEMPTS = "attempts"
         private const val SETTINGS = "settings"

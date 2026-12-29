@@ -43,6 +43,7 @@ private class MemoryDb : VaultDb {
     override fun index() = index?.copyOf()
     override fun putIndex(sealed: ByteArray) { write(); index = sealed }
     override fun revisions() = items.mapValues { it.value.revision }
+    override fun itemBytes() = items.values.sumOf { it.sealed.size.toLong() }
     override fun item(id: String) = items[id]
     override fun putItem(item: StoredItem) { write(); items[item.id] = item }
     override fun deleteItem(id: String) { write(); items.remove(id) }
@@ -417,13 +418,14 @@ class VaultTest {
         engine.saveDraft(engine.ticket(), VaultEngine.Draft(null, ItemType.TEXT, mapOf(Field.TEXT to "half done".b())))
         expect(VaultError.AUTH) { engine.changePassword(engine.ticket(), OTHER.b(), OTHER.b()) }
         engine.changePassword(engine.ticket(), PASSWORD.b(), OTHER.b())
+        relock(OTHER)
+        assertEquals("half done", engine.draft(engine.ticket())!!.fields[Field.TEXT]!!.toString(Charsets.UTF_8))
         engine.add("Later")
         assertTrue(db.items.values.none { VaultCrypto.toHex(it.sealed) in oldRows })
         engine.lock()
         expect(VaultError.AUTH) { engine.unlock(engine.ticket(), PASSWORD.b()) }
         engine.unlock(engine.ticket(), OTHER.b())
         assertEquals(listOf("A", "B", "Later"), engine.titles())
-        assertEquals("half done", engine.draft(engine.ticket())!!.fields[Field.TEXT]!!.toString(Charsets.UTF_8))
         // The old key slot, put back over the new data, opens nothing.
         db.metas["password_slot"] = stolen.metas.getValue("password_slot")
         engine.lock()
@@ -491,6 +493,13 @@ class VaultTest {
             assertTrue(engine.status().passwordDue)
             expect(VaultError.BIOMETRICS) { engine.biometricNonce() }
         }
+        // Used on day 13, then set back to day 1.
+        val day = 24L * 60 * 60 * 1000
+        clock.time = start + 13 * day
+        engine.unlockWithBiometrics(engine.ticket(), decryptor())
+        engine.lock()
+        clock.time = start + day
+        assertTrue(engine.status().passwordDue)
         clock.time = start + VaultEngine.PASSWORD_PERIOD_MS + 1
         engine.unlock(engine.ticket(), PASSWORD.b())
         engine.lock()
@@ -514,6 +523,27 @@ class VaultTest {
 
     // Settings and drafts
 
+    @Test fun savingAnItemRemovesItsDraftInTheSameStep() {
+        engine.create(engine.ticket(), PASSWORD.b())
+        val fields = mapOf(Field.TITLE to "Locker".b(), Field.TEXT to "half done".b())
+        engine.saveDraft(engine.ticket(), VaultEngine.Draft(null, ItemType.TEXT, fields))
+        engine.save(engine.ticket(), null, ItemType.TEXT, fields)
+        assertNull(engine.draft(engine.ticket()))
+    }
+
+    @Test fun aVaultTooLargeToBackUpRefusesMoreItems() {
+        engine.create(engine.ticket(), PASSWORD.b())
+        val text = "x".repeat(100_000).b()
+        fun add(i: Int) = engine.save(engine.ticket(), null, ItemType.TEXT, mapOf(Field.TITLE to "Item $i".b(), Field.TEXT to text))
+        val room = (VaultEngine.MAX_TOTAL_BYTES / 100_000).toInt()
+        for (i in 0 until room - 1) add(i)
+        val before = engine.entries(engine.ticket()).size
+        expect(VaultError.TOO_LARGE) { repeat(3) { add(it) } }
+        assertTrue(engine.entries(engine.ticket()).size in before..before + 2)
+        val file = engine.createBackup(engine.ticket(), PASSWORD.b(), OTHER.b())
+        assertTrue(file.size < VaultBackup.MAX_BYTES)
+    }
+
     @Test fun onlyWeakerSettingsNeedThePassword() {
         created()
         val ticket = engine.ticket()
@@ -521,6 +551,11 @@ class VaultTest {
         expect(VaultError.AUTH) { engine.changeSettings(ticket, VaultSettings(autoLockSeconds = 300), null) }
         expect(VaultError.AUTH) { engine.changeSettings(ticket, VaultSettings(autoLockSeconds = 30, clearSeconds = 0), OTHER.b()) }
         expect(VaultError.INVALID) { engine.changeSettings(ticket, VaultSettings(autoLockSeconds = 9_999), PASSWORD.b()) }
+        engine.changeSettings(ticket, VaultSettings(autoLockSeconds = 30, clearSeconds = 15, lockAfterCopy = true), null)
+        expect(VaultError.AUTH) { engine.changeSettings(ticket, VaultSettings(autoLockSeconds = 30, clearSeconds = 15), null) }
+        expect(VaultError.AUTH) {
+            engine.changeSettings(ticket, VaultSettings(30, 15, lockAfterCopy = true, tapToReveal = true), null)
+        }
         engine.changeSettings(ticket, VaultSettings(autoLockSeconds = 300, clearSeconds = 0), PASSWORD.b())
         relock()
         assertEquals(VaultSettings(300, 0), engine.settings(engine.ticket()))

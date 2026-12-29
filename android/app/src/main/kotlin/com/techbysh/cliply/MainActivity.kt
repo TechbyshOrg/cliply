@@ -75,6 +75,11 @@ class MainActivity : FlutterActivity() {
         super.onPause()
     }
 
+    override fun onResume() {
+        super.onResume()
+        vault?.onResume()
+    }
+
     override fun onStop() {
         vault?.onLeave("left")
         super.onStop()
@@ -82,7 +87,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
         super.onTopResumedActivityChanged(isTopResumedActivity)
-        if (!isTopResumedActivity) vault?.onPause() // The other app in split screen was touched.
+        // False when the other app in split screen is touched.
+        if (isTopResumedActivity) vault?.onResume() else vault?.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

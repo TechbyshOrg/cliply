@@ -95,7 +95,8 @@ class _ItemEditorPageState extends State<ItemEditorPage> {
       return;
     }
     var values = widget.draft?.fields ?? _saved;
-    if (widget.paste) {
+    final blocked = widget.draft != null && _vault.takePaste();
+    if (widget.paste && _vault.takePaste()) {
       final text = await _clipboard();
       if (text != null) values = {VaultField.text: text};
     }
@@ -113,9 +114,13 @@ class _ItemEditorPageState extends State<ItemEditorPage> {
     if (widget.draft != null) {
       showMessage(
         context,
-        'Restored your unsaved changes',
+        blocked
+            ? 'Finish this unsaved item first, then paste again.'
+            : 'Restored your unsaved changes',
         duration: const Duration(seconds: 4),
       );
+    } else if (widget.paste) {
+      _onChanged(); // Keeps the pasted text, encrypted, if the vault locks now.
     }
   }
 

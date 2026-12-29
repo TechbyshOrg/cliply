@@ -149,7 +149,8 @@ data class VaultSettings(
     /** True if going from [old] to this would leave secrets exposed for longer. */
     fun isWeakerThan(old: VaultSettings): Boolean {
         fun span(seconds: Int) = if (seconds == 0) Int.MAX_VALUE else seconds
-        return autoLockSeconds > old.autoLockSeconds || span(clearSeconds) > span(old.clearSeconds)
+        return autoLockSeconds > old.autoLockSeconds || span(clearSeconds) > span(old.clearSeconds) ||
+            (old.lockAfterCopy && !lockAfterCopy) || (tapToReveal && !old.tapToReveal)
     }
 
     fun encode() = Writer().run {
@@ -180,7 +181,8 @@ data class VaultSettings(
 /** Builds a record in memory and erases every buffer it outgrows. */
 class Writer {
     private var buffer = ByteArray(256)
-    private var size = 0
+    var size = 0
+        private set
 
     private fun reserve(extra: Int) {
         if (size + extra <= buffer.size) return
