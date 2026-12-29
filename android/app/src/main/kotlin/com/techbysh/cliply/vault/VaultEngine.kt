@@ -22,6 +22,9 @@ class VaultEngine(
 
         /** Rows that exist but can't be read. */
         var damaged: Set<String> = emptySet()
+
+        /** The index was unreadable. Without it, a missing or older row can't be noticed. */
+        var rebuilt = false
         var settings = VaultSettings()
         var deadline = 0L
     }
@@ -44,6 +47,9 @@ class VaultEngine(
 
     private class Pending(val file: ByteArray) {
         var content: VaultBackup.Content? = null
+
+        /** An opened backup is as private as an open vault, so it closes when left alone too. */
+        var deadline = 0L
     }
 
     class Status(
@@ -72,6 +78,9 @@ class VaultEngine(
 
     val isUnlocked get() = synchronized(monitor) { session != null }
 
+    /** An open vault, or an opened backup without one. */
+    val holdsSecrets get() = synchronized(monitor) { session != null || pending?.content != null }
+
     /** Safe from any thread and never waits for a running operation. */
     fun lock(): Boolean = synchronized(monitor) {
         val wasOpen = session != null
@@ -87,19 +96,29 @@ class VaultEngine(
     }
 
     /** Postpones the inactivity lock. */
-    fun touch() = synchronized(monitor) {
-        session?.let { if (clock.elapsed() < it.deadline) it.extend() }
+    fun touch(): Unit = synchronized(monitor) {
+        if (remaining() == null) return
+        session?.extend()
+        pending?.extend()
         Unit
     }
 
-    /** Time left before the vault locks by itself, or null if it is locked. Locks when it is up. */
+    /**
+     * Time left before everything readable is closed by itself, or null if nothing is open. Locks
+     * when it is up.
+     */
     fun remaining(): Long? = synchronized(monitor) {
-        val left = (session ?: return null).deadline - clock.elapsed()
+        val deadline = session?.deadline ?: pending?.takeIf { it.content != null }?.deadline ?: return null
+        val left = deadline - clock.elapsed()
         if (left > 0) left else null.also { lock() }
     }
 
     private fun Session.extend() {
         deadline = clock.elapsed() + settings.autoLockSeconds * 1000L
+    }
+
+    private fun Pending.extend() {
+        deadline = clock.elapsed() + VaultSettings().autoLockSeconds * 1000L
     }
 
     private fun isCurrent(ticket: Long) = synchronized(monitor) { ticket == epoch }
@@ -111,7 +130,7 @@ class VaultEngine(
     private inline fun <T> open(ticket: Long, block: Scope.() -> T): T {
         val (session, key) = synchronized(monitor) {
             if (ticket != epoch || remaining() == null) fail(VaultError.LOCKED)
-            session!!.let { it to it.key.copyOf() }
+            (session ?: fail(VaultError.LOCKED)).let { it to it.key.copyOf() }
         }
         try {
             return Scope(ticket, session, key, storage.open()).block()
@@ -133,7 +152,7 @@ class VaultEngine(
         val db = storage.open()
         return Status(
             exists = true,
-            unlocked = remaining() != null,
+            unlocked = remaining() != null && isUnlocked,
             waitMs = waitMs(db),
             biometrics = db.meta(BIOMETRIC_SLOT) != null,
             biometricsReset = db.meta(BIOMETRIC_RESET) != null,
@@ -195,9 +214,18 @@ class VaultEngine(
     fun unlock(ticket: Long, password: ByteArray) {
         val db = storage.open()
         val (vaultId, key) = tryPassword(db, password)
-        passwordEntered(db)
-        db.putMeta(BIOMETRIC_RESET, null)
-        begin(ticket, load(db, vaultId, key))
+        eraseOnFailure(key) {
+            passwordEntered(db)
+            db.putMeta(BIOMETRIC_RESET, null)
+            begin(ticket, load(db, vaultId, key))
+        }
+    }
+
+    private inline fun eraseOnFailure(key: ByteArray, block: () -> Unit) = try {
+        block()
+    } catch (e: Throwable) {
+        key.fill(0)
+        throw e
     }
 
     /** Counts the attempt before trying it, so that closing the app doesn't make it free. */
@@ -278,6 +306,7 @@ class VaultEngine(
         val scope = Scope(0, fresh, key, db)
         val rows = db.revisions()
         val index = scope.readIndex()
+        fresh.rebuilt = index == null
         val entries = LinkedHashMap<String, IndexEntry>()
         val damaged = HashSet<String>()
         for (entry in index.orEmpty()) {
@@ -356,9 +385,11 @@ class VaultEngine(
         reader.bytes()
         cipher.updateAAD(aad(Kind.BIOMETRIC_SLOT, vaultId))
         val key = cipher.doFinal(reader.bytes())
-        val seen = db.meta(LAST_SEEN)?.let { Reader(it).i64() } ?: 0
-        db.putMeta(LAST_SEEN, number(maxOf(seen, clock.wall())))
-        begin(ticket, load(db, vaultId, key))
+        eraseOnFailure(key) {
+            val seen = db.meta(LAST_SEEN)?.let { Reader(it).i64() } ?: 0
+            db.putMeta(LAST_SEEN, number(maxOf(seen, clock.wall())))
+            begin(ticket, load(db, vaultId, key))
+        }
     }
 
     /** [byAndroid] is true when the phone cancelled the key, which the locked screen then explains. */
@@ -377,6 +408,9 @@ class VaultEngine(
     }
 
     fun damagedCount(ticket: Long): Int = open(ticket) { session.damaged.size }
+
+    /** True until the next change writes a new index. */
+    fun wasRebuilt(ticket: Long): Boolean = open(ticket) { session.rebuilt }
 
     /** Tries every item. Reading is the only way to find damage inside a row. */
     fun check(ticket: Long): Int = open(ticket) {
@@ -437,8 +471,11 @@ class VaultEngine(
         commit {
             ids.forEach(db::deleteItem)
             writeIndex(entries)
+            // Or its unfinished changes would bring it back as a new item.
+            if (draftBase()?.first in ids) db.putMeta(DRAFT, null)
         }
         session.entries = entries
+        session.rebuilt = false
         session.damaged -= ids
     }
 
@@ -454,6 +491,7 @@ class VaultEngine(
             alongside()
         }
         session.entries = entries
+        session.rebuilt = false
         session.damaged -= items.map { it.id }.toSet()
         for (item in items) {
             val stored = read(item.id) ?: fail(VaultError.STORAGE)
@@ -521,9 +559,12 @@ class VaultEngine(
 
     fun saveDraft(ticket: Long, draft: Draft) = open(ticket) {
         val plain = Writer().run {
-            u8(RECORD_VERSION)
+            u8(DRAFT_VERSION)
             u8(if (draft.id == null) 0 else 1)
-            draft.id?.let { raw(VaultCrypto.fromHex(it)) }
+            draft.id?.let {
+                raw(VaultCrypto.fromHex(it))
+                i64((session.entries[it] ?: fail(VaultError.MISSING)).revision)
+            }
             u8(draft.type.id)
             u8(draft.fields.size)
             for ((field, value) in draft.fields) {
@@ -542,12 +583,30 @@ class VaultEngine(
         val plain = db.meta(DRAFT)?.let { unseal(Kind.DRAFT, it) } ?: return null
         try {
             Reader(plain).run {
-                if (u8() != RECORD_VERSION) return null
-                val id = if (u8() == 1) VaultCrypto.toHex(raw(VaultCrypto.ID_BYTES)) else null
+                val base = draftBase()
                 val type = ItemType.of(u8())
-                // The item may have been deleted since; then the draft becomes a new one.
-                Draft(id?.takeIf { it in session.entries }, type, List(u8()) { Field.of(u8()) to bytes() }.toMap())
+                // If the item was deleted or saved again since, the draft becomes a new item. It
+                // must never replace something newer.
+                val id = base?.first?.takeIf { session.entries[it]?.revision == base.second }
+                Draft(id, type, List(u8()) { Field.of(u8()) to bytes() }.toMap())
             }
+        } catch (_: VaultException) {
+            null
+        } finally {
+            plain.fill(0)
+        }
+    }
+
+    /** The item and revision that a draft started from, or null for a new item. */
+    private fun Reader.draftBase(): Pair<String, Long>? {
+        if (u8() != DRAFT_VERSION) fail(VaultError.DAMAGED)
+        return if (u8() == 1) VaultCrypto.toHex(raw(VaultCrypto.ID_BYTES)) to i64() else null
+    }
+
+    private fun Scope.draftBase(): Pair<String, Long>? {
+        val plain = db.meta(DRAFT)?.let { unseal(Kind.DRAFT, it) } ?: return null
+        return try {
+            Reader(plain).draftBase()
         } catch (_: VaultException) {
             null
         } finally {
@@ -662,6 +721,7 @@ class VaultEngine(
             }
             held.content?.wipe()
             held.content = content
+            held.extend()
             session?.extend()
         }
         if (!isUnlocked) return RestorePlan(content.created, content.items.size, content.items.size, 0, 0)
@@ -752,11 +812,22 @@ class VaultEngine(
             .getOrElse { Attempts(FREE_ATTEMPTS, waitAfter(FREE_ATTEMPTS), 0, -1) }
     }
 
-    /** Uses time since start-up, so changing the clock doesn't help. A restart begins the wait again. */
+    /**
+     * Uses time since start-up, so changing the clock doesn't help. How long the phone was off can't
+     * be known, so an unfinished wait begins again after a restart.
+     */
     private fun waitMs(db: VaultDb): Long {
         val last = attempts(db)
-        val since = if (last.boot == clock.boot()) clock.elapsed() - last.at else clock.elapsed()
-        return (last.waitMs - since).coerceIn(0, last.waitMs)
+        if (last.waitMs <= 0) return 0
+        val now = clock.elapsed()
+        if (last.boot != clock.boot() || now < last.at) {
+            db.putMeta(ATTEMPTS, last.copy(at = now, boot = clock.boot()).encode())
+            return last.waitMs
+        }
+        val left = last.waitMs - (now - last.at)
+        if (left > 0) return left
+        db.putMeta(ATTEMPTS, last.copy(waitMs = 0).encode()) // Served. The count stays.
+        return 0
     }
 
     companion object {
@@ -766,6 +837,7 @@ class VaultEngine(
         const val PASSWORD_PERIOD_MS = 14L * 24 * 60 * 60 * 1000
         const val CLOCK_SLACK_MS = 60L * 60 * 1000
         private const val RECORD_VERSION = 1
+        private const val DRAFT_VERSION = 2
         private const val SLOT_HEADER_BYTES = VaultCrypto.ID_BYTES + 9 + VaultCrypto.SALT_BYTES
         private const val DIGEST_BYTES = 32
 

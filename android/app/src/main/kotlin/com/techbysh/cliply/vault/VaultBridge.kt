@@ -2,6 +2,7 @@ package com.techbysh.cliply.vault
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
@@ -186,7 +187,7 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
                 biometrics.deleteKey()
             }
             "entries" -> work(call, result, ticket) {
-                mapOf("items" to engine.entries(ticket).map(::describe), "damaged" to engine.damagedCount(ticket))
+                mapOf("items" to engine.entries(ticket).map(::describe), "damaged" to engine.damagedCount(ticket), "rebuilt" to engine.wasRebuilt(ticket))
             }
             "check" -> work(call, result, ticket) { engine.check(ticket) }
             "deleteDamaged" -> work(call, result) { engine.deleteDamaged(ticket) }
@@ -310,23 +311,32 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
 
     /**
      * Runs [action] on the worker and answers on the main thread. With a [ticket], the answer is
-     * withheld if the vault was locked in the meantime. Passwords in the call are erased.
+     * withheld if the vault was locked in the meantime. Everything secret in the call and in the
+     * answer is erased once it has been used.
      */
     private fun work(call: MethodCall?, result: MethodChannel.Result, ticket: Long? = null, action: () -> Any?) {
         worker.value.execute {
             val outcome = runCatching(action).map { if (it == Unit) null else it }
-            for (name in listOf("password", "new", "backupPassword")) call?.argument<ByteArray>(name)?.fill(0)
+            erase(call?.arguments)
             main.post {
-                if (disposed) return@post
+                if (disposed) return@post erase(outcome.getOrNull())
                 val error = outcome.exceptionOrNull()
                 when {
                     error != null -> result.report(error)
                     ticket != null && ticket != engine.ticket() -> result.error("locked", null, null)
-                    else -> result.success(outcome.getOrNull())
+                    else -> result.success(outcome.getOrNull()) // Encodes it before returning.
                 }
-                if (engine.isUnlocked) watchIdle() else main.removeCallbacks(idle)
+                erase(outcome.getOrNull())
+                if (engine.holdsSecrets) watchIdle() else main.removeCallbacks(idle)
             }
         }
+    }
+
+    /** Text crosses the channel only as bytes, alone or in maps. */
+    private fun erase(value: Any?): Unit = when (value) {
+        is ByteArray -> value.fill(0)
+        is Map<*, *> -> value.values.forEach(::erase)
+        else -> Unit
     }
 
     private fun MethodChannel.Result.report(error: Throwable) = when (error) {
@@ -418,7 +428,7 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
             val outcome = runCatching {
                 engine.createBackup(ticket, call.bytes("password"), call.bytes("backupPassword"))
             }
-            for (argument in listOf("password", "backupPassword")) call.argument<ByteArray>(argument)?.fill(0)
+            erase(call.arguments)
             main.post {
                 if (disposed) return@post
                 outcome.exceptionOrNull()?.let { return@post result.report(it) }
@@ -453,7 +463,7 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
         if (request != REQUEST_SAVE && request != REQUEST_OPEN) return false
         val result = documentResult ?: run {
             // Android closed Cliply while the picker was open, and the prepared backup went with it.
-            if (request == REQUEST_SAVE) data?.data?.let(::removeIfEmpty)
+            if (request == REQUEST_SAVE) data?.data?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }?.let(::removeIfEmpty)
             return true
         }
         val bytes = backup
@@ -462,6 +472,11 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
             result.success(null)
+            return true
+        }
+        // A path instead would be opened with Cliply's own rights, even to its private files.
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) {
+            result.error("storage", null, null)
             return true
         }
         work(null, result) {

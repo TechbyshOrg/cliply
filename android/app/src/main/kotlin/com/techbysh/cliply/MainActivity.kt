@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.UiModeManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -262,6 +263,11 @@ class MainActivity : FlutterActivity() {
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
             result.success(null)
+            return
+        }
+        // A path instead would be opened with Cliply's own rights, even to its private files.
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) {
+            result.error("io", null, null)
             return
         }
         thread {

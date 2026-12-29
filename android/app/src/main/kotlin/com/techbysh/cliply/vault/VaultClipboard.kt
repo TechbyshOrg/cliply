@@ -46,8 +46,8 @@ class VaultClipboard(context: Context, private val onChange: () -> Unit) {
             putBoolean(SENSITIVE, true)
             putString(TAG, tag)
         }
-        forget()
         clipboard.setPrimaryClip(clip)
+        forget() // Only now: if Android refused, an earlier copy still has to be cleared.
         if (clearSeconds > 0) {
             val total = clearSeconds * 1000L
             runCatching { note.writeText(tag) } // Without it, only a restart of Cliply is missed.
@@ -59,10 +59,13 @@ class VaultClipboard(context: Context, private val onChange: () -> Unit) {
     /** Milliseconds left and in total, or null if there is nothing to clear. */
     fun state(): Pair<Long, Long>? = copy?.let { (it.expires - SystemClock.elapsedRealtime()).coerceAtLeast(0) to it.total }
 
-    /** Returns false if the clipboard no longer holds the copy, in which case it is left alone. */
-    fun clearNow(): Boolean {
+    /**
+     * Returns false if the clipboard no longer holds the copy, in which case it is left alone. Null
+     * if Android doesn't let Cliply look right now; the timer goes on.
+     */
+    fun clearNow(): Boolean? {
         val tag = copy?.tag ?: return false
-        val ours = currentTag() == tag
+        val ours = tagOf(describe() ?: return null) == tag
         if (ours) clear()
         forget()
         onChange()
@@ -115,7 +118,6 @@ class VaultClipboard(context: Context, private val onChange: () -> Unit) {
     }
 
     private fun describe(): ClipDescription? = runCatching { clipboard.primaryClipDescription }.getOrNull()
-    private fun currentTag() = describe()?.let(::tagOf)
 
     /** For the normal Paste button: whether the clipboard is marked as a secret, by any app. */
     fun holdsSecret(): Boolean {

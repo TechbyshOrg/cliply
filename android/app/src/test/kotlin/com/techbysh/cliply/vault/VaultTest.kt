@@ -218,8 +218,16 @@ class VaultTest {
         engine = newEngine()
         clock.boots++
         clock.now = 5_000
-        assertEquals(25_000, engine.status().waitMs)
-        clock.now = 30_001
+        assertEquals(30_000, engine.status().waitMs) // Begins again: the time off isn't known.
+        clock.now = 25_000
+        assertEquals(10_000, engine.status().waitMs)
+        clock.boots = 40 // Changing the count of restarts alone doesn't end it either.
+        assertEquals(30_000, engine.status().waitMs)
+        clock.now = 55_001
+        assertEquals(0, engine.status().waitMs)
+        clock.boots++
+        clock.now = 100
+        assertEquals(0, engine.status().waitMs) // A wait that was served stays served.
         expect(VaultError.WAIT) { engine.unlock(engine.ticket(), OTHER.b()) }
         assertEquals(60_000, engine.status().waitMs)
         clock.now += 60_001
@@ -394,7 +402,11 @@ class VaultTest {
             relock()
             assertEquals(listOf("A", "B"), engine.titles())
             assertEquals(0, engine.damagedCount(engine.ticket()))
+            assertTrue(engine.wasRebuilt(engine.ticket())) // The person is told.
         }
+        engine.add("C")
+        relock()
+        assertFalse(engine.wasRebuilt(engine.ticket()))
     }
 
     @Test fun aDamagedKeyRecordIsNotCalledAWrongPassword() {
@@ -577,6 +589,47 @@ class VaultTest {
         assertNull(engine.draft(engine.ticket()))
     }
 
+    @Test fun anOldDraftBecomesANewItemInsteadOfReplacingANewerOne() {
+        created()
+        val id = engine.add("A")
+        engine.saveDraft(engine.ticket(), VaultEngine.Draft(id, ItemType.LOGIN, login("A", "old draft")))
+        val draft = db.metas.getValue("draft")
+        engine.save(engine.ticket(), id, ItemType.LOGIN, login("A", "newer"))
+        db.metas["draft"] = draft // Put back from an older copy of the file.
+        relock()
+        val restored = engine.draft(engine.ticket())!!
+        assertNull(restored.id)
+        engine.save(engine.ticket(), restored.id, restored.type, restored.fields)
+        assertEquals("newer", engine.value(id))
+        assertEquals(2, engine.entries(engine.ticket()).size)
+    }
+
+    @Test fun deletingAnItemOrTheVaultDeletesItsDraft() {
+        created()
+        val (a, b) = listOf(engine.add("A"), engine.add("B"))
+        engine.saveDraft(engine.ticket(), VaultEngine.Draft(a, ItemType.LOGIN, login("A")))
+        engine.delete(engine.ticket(), b)
+        assertEquals(a, engine.draft(engine.ticket())!!.id) // Another item's draft stays.
+        engine.delete(engine.ticket(), a)
+        relock()
+        assertNull(engine.draft(engine.ticket()))
+        engine.saveDraft(engine.ticket(), VaultEngine.Draft(null, ItemType.LOGIN, login("C")))
+        engine.destroy()
+        engine.create(engine.ticket(), PASSWORD.b())
+        assertNull(engine.draft(engine.ticket()))
+    }
+
+    @Test fun backupsLeaveDraftsOut() {
+        created("A")
+        engine.saveDraft(engine.ticket(), VaultEngine.Draft(null, ItemType.LOGIN, login("Unfinished")))
+        val other = newEngine(MemoryStorage())
+        other.offerBackup(backup())
+        other.openBackup(other.ticket(), OTHER.b())
+        other.replaceWithBackup(other.ticket(), OTHER.b(), false)
+        assertEquals(listOf("A"), other.titles())
+        assertNull(other.draft(other.ticket()))
+    }
+
     // Backup
 
     private fun backup() = engine.createBackup(engine.ticket(), PASSWORD.b(), OTHER.b())
@@ -675,6 +728,34 @@ class VaultTest {
         relock()
         assertTrue(engine.hasPendingBackup)
         expect(VaultError.MISSING) { engine.mergeBackup(engine.ticket()) }
+    }
+
+    @Test fun anOpenedBackupClosesWhenLeftAlone() {
+        created("A")
+        val file = backup()
+        val other = newEngine(MemoryStorage())
+        other.offerBackup(file)
+        assertNull(other.remaining())
+        other.openBackup(other.ticket(), OTHER.b())
+        assertTrue(other.holdsSecrets)
+        assertFalse(other.status().unlocked)
+        clock.now += 59_000
+        other.touch()
+        clock.now += 59_000
+        assertEquals(1_000L, other.remaining())
+        expect(VaultError.LOCKED) { other.entries(other.ticket()) } // Not a vault.
+        clock.now += 1_000
+        val ticket = other.ticket()
+        assertNull(other.remaining())
+        assertFalse(other.holdsSecrets)
+        expect(VaultError.LOCKED) { other.replaceWithBackup(ticket, OTHER.b(), false) }
+        expect(VaultError.MISSING) { other.replaceWithBackup(other.ticket(), OTHER.b(), false) }
+        assertTrue(other.hasPendingBackup) // Still encrypted, waiting for its password.
+    }
+
+    @Test fun aBackupWithAnImpossibleDateIsRefused() {
+        val file = VaultBackup.create(emptySequence(), OTHER.b(), Long.MAX_VALUE, FAST_BACKUP)
+        expect(VaultError.BACKUP_DAMAGED) { VaultBackup.read(file, OTHER.b()) }
     }
 
     @Test fun brokenBackupsFailClearlyAndChangeNothing() {

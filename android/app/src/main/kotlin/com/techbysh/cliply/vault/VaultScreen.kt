@@ -10,6 +10,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import com.techbysh.cliply.R
+import io.flutter.embedding.android.FlutterActivity
 
 /**
  * Keeps vault screens out of screenshots, recordings, casting and Recents, and hides them behind
@@ -30,6 +31,7 @@ class VaultScreen(private val activity: Activity) {
         isProtected = true
         activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         activity.window.decorView.filterTouchesWhenObscured = true
+        hideFromOtherServices(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity.setRecentsScreenshotEnabled(false)
         secureSurface(true)
     }
@@ -38,9 +40,21 @@ class VaultScreen(private val activity: Activity) {
         if (!isProtected) return
         isProtected = false
         activity.window.decorView.filterTouchesWhenObscured = false
+        hideFromOtherServices(false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity.setRecentsScreenshotEnabled(true)
         secureSurface(false)
         activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    /**
+     * From Android 14, only accessibility services that Google Play accepts as made for people with
+     * disabilities, such as TalkBack, can read or press anything in the vault.
+     */
+    private fun hideFromOtherServices(hide: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        activity.findViewById<View>(FlutterActivity.FLUTTER_VIEW_ID)?.setAccessibilityDataSensitive(
+            if (hide) View.ACCESSIBILITY_DATA_SENSITIVE_YES else View.ACCESSIBILITY_DATA_SENSITIVE_AUTO
+        )
     }
 
     /**

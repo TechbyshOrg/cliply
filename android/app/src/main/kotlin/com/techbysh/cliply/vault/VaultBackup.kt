@@ -15,6 +15,9 @@ internal object VaultBackup {
     private const val HEADER_BYTES = 11 + 1 + 4 + 4 + 1 + VaultCrypto.SALT_BYTES
     private const val DIGEST_BYTES = 32
 
+    /** The latest date that Flutter can show, in milliseconds. */
+    private const val LAST_DATE = 8_640_000_000_000_000L
+
     /** Lets another kind of file be refused before the rest of it is read. */
     fun startsLike(bytes: ByteArray) = bytes.size >= MAGIC.size && bytes.copyOf(MAGIC.size).contentEquals(MAGIC)
 
@@ -101,6 +104,7 @@ internal object VaultBackup {
         try {
             val reader = Reader(plain)
             val created = reader.i64()
+            if (created !in 0..LAST_DATE) fail(VaultError.BACKUP_DAMAGED)
             val count = reader.i32()
             if (count !in 0..VaultEngine.MAX_ITEMS) fail(VaultError.BACKUP_DAMAGED)
             val seen = hashSetOf<String>()
