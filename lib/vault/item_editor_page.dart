@@ -151,7 +151,6 @@ class _ItemEditorPageState extends State<ItemEditorPage> {
 
   void _onChanged() {
     setState(() => _error = null);
-    unawaited(_vault.api.touch().catchError((_) {}));
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 300), _saveDraft);
   }
@@ -193,16 +192,14 @@ class _ItemEditorPageState extends State<ItemEditorPage> {
       navigator.pop();
     } else {
       setState(() => _busy = _done = false);
+      unawaited(_saveDraft()); // What was typed just before Save, too.
     }
   }
 
   Future<void> _leave() async {
-    if (!_ready || !_dirty) {
-      _done = true;
-      await _vault.dropDraft();
-      if (mounted) Navigator.pop(context);
-      return;
-    }
+    if (_busy) return; // Being saved.
+    if (!_ready) return Navigator.pop(context);
+    if (!_dirty) return _discard();
     final discard = await confirm(
       context,
       title: 'Discard your changes?',
@@ -211,11 +208,20 @@ class _ItemEditorPageState extends State<ItemEditorPage> {
       confirmLabel: 'Discard',
       destructive: true,
     );
-    if (!discard || !mounted) return;
+    if (discard && mounted) await _discard();
+  }
+
+  /// Closes only once the draft is gone, or it would come back later.
+  Future<void> _discard() async {
     _done = true;
     _draftTimer?.cancel();
-    await _vault.dropDraft();
-    if (mounted) Navigator.pop(context);
+    final done = await guardVault(context, _vault.dropDraft);
+    if (!mounted) return;
+    if (done) {
+      Navigator.pop(context);
+    } else {
+      _done = false;
+    }
   }
 
   Future<void> _generate() async {

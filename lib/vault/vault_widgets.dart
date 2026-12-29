@@ -8,8 +8,11 @@ import 'package:cliply/widgets/feedback.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-void pushVaultPage(BuildContext context, Widget page) =>
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+void pushVaultPage(BuildContext context, Widget page) {
+  // Otherwise the keyboard returns with the page below.
+  FocusManager.instance.primaryFocus?.unfocus();
+  Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+}
 
 /// Runs [action] and shows what went wrong, if anything. True if it worked.
 Future<bool> guardVault(
@@ -33,6 +36,7 @@ class VaultPage extends StatelessWidget {
     this.title = '',
     this.actions,
     this.onBack,
+    this.busy = false,
     required this.children,
     this.footer,
     this.padding = const EdgeInsets.fromLTRB(Space.l, Space.xs, Space.l, 24),
@@ -43,37 +47,48 @@ class VaultPage extends StatelessWidget {
 
   /// For the first page, which has nothing below it to go back to.
   final VoidCallback? onBack;
+
+  /// Keeps the page open until the work it started has an outcome to show.
+  final bool busy;
   final List<Widget> children;
   final Widget? footer;
   final EdgeInsets padding;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      leading: onBack == null ? null : BackButton(onPressed: onBack),
-      title: Text(title),
-      actions: actions,
-    ),
-    body: SafeArea(
-      bottom: footer == null,
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: Space.readable),
-          child: ListView(padding: padding, children: children),
-        ),
+  Widget build(BuildContext context) => PopScope(
+    canPop: !busy,
+    child: Scaffold(
+      appBar: AppBar(
+        leading: onBack == null ? null : BackButton(onPressed: onBack),
+        title: Text(title),
+        actions: actions,
       ),
-    ),
-    bottomNavigationBar: footer == null
-        ? null
-        : BottomBar(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: Space.l,
-                vertical: Space.s,
-              ),
-              child: footer,
+      body: SafeArea(
+        bottom: footer == null,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: Space.readable),
+            child: AutofillGroup(
+              // Password managers may fill a password in, but aren't asked to
+              // save one.
+              onDisposeAction: AutofillContextAction.cancel,
+              child: ListView(padding: padding, children: children),
             ),
           ),
+        ),
+      ),
+      bottomNavigationBar: footer == null
+          ? null
+          : BottomBar(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: Space.l,
+                  vertical: Space.s,
+                ),
+                child: footer,
+              ),
+            ),
+    ),
   );
 }
 
@@ -132,7 +147,7 @@ class PointTile extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 22, color: theme.colorScheme.onSurfaceVariant),
+          Icon(icon, size: 22, color: theme.colorScheme.primary),
           const SizedBox(width: Space.l),
           Expanded(
             child: Column(
@@ -164,6 +179,14 @@ class NoteBox extends StatelessWidget {
     this.warning = false,
     this.action,
   });
+  NoteBox.notice(VaultNotice notice, {super.key})
+    : text = notice.text,
+      icon = notice.done
+          ? Icons.check_circle_outline_rounded
+          : Icons.info_outline_rounded,
+      warning = false,
+      action = null;
+
   final String text;
   final IconData icon;
   final bool warning;
@@ -173,16 +196,15 @@ class NoteBox extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final ink = warning ? scheme.onErrorContainer : scheme.onSurface;
+    final ink = warning ? scheme.onErrorContainer : scheme.onPrimaryContainer;
     return Semantics(
       container: true,
       child: Container(
         margin: const EdgeInsets.only(bottom: Space.l),
         padding: const EdgeInsets.all(Space.m),
         decoration: BoxDecoration(
-          color: warning
-              ? scheme.errorContainer
-              : scheme.surfaceContainerHighest,
+          // Not the grey of the text fields, which it would be mistaken for.
+          color: warning ? scheme.errorContainer : scheme.primaryContainer,
           borderRadius: BorderRadius.circular(Corner.control),
         ),
         child: Column(
@@ -292,9 +314,13 @@ class _VaultTextFieldState extends State<VaultTextField> {
   bool _shown = false;
   late final AppLifecycleListener _lifecycle;
 
+  /// Android reports touches as use of the vault, but not typing.
+  void _touch() => unawaited(VaultApi().touch().catchError((_) {}));
+
   @override
   void initState() {
     super.initState();
+    widget.controller.addListener(_touch);
     _lifecycle = AppLifecycleListener(
       onInactive: () {
         if (_shown) setState(() => _shown = false);
@@ -304,6 +330,7 @@ class _VaultTextFieldState extends State<VaultTextField> {
 
   @override
   void dispose() {
+    widget.controller.removeListener(_touch);
     _lifecycle.dispose();
     super.dispose();
   }
@@ -327,13 +354,7 @@ class _VaultTextFieldState extends State<VaultTextField> {
           Semantics(
             label: widget.label,
             child: Actions(
-              // Copying with a keyboard would skip the sensitive mark and timer.
-              actions: {
-                CopySelectionTextIntent:
-                    CallbackAction<CopySelectionTextIntent>(
-                      onInvoke: (_) => null,
-                    ),
-              },
+              actions: noCopying,
               child: TextField(
                 controller: widget.controller,
                 focusNode: widget.focusNode,
@@ -346,13 +367,16 @@ class _VaultTextFieldState extends State<VaultTextField> {
                   if (widget.maxLength case final max?)
                     LengthLimitingTextInputFormatter(max),
                 ],
+                // While it is hidden, Flutter tells the keyboard that this is a
+                // password, but only if "visiblePassword" isn't set as well.
+                // Keyboards then stop showing each key they are given.
                 keyboardType:
                     widget.keyboard ??
-                    (widget.secret && widget.lines == 1
+                    (widget.lines > 1
+                        ? TextInputType.multiline
+                        : widget.secret && !hidden
                         ? TextInputType.visiblePassword
-                        : widget.lines == 1
-                        ? TextInputType.text
-                        : TextInputType.multiline),
+                        : TextInputType.text),
                 textInputAction: widget.lines == 1 ? widget.action : null,
                 autocorrect: false,
                 enableSuggestions: false,
@@ -362,7 +386,7 @@ class _VaultTextFieldState extends State<VaultTextField> {
                 spellCheckConfiguration:
                     const SpellCheckConfiguration.disabled(),
                 autofillHints: widget.autofillHints,
-                contextMenuBuilder: _pasteMenu,
+                contextMenuBuilder: pasteMenu,
                 onSubmitted: widget.onSubmitted == null
                     ? null
                     : (_) => widget.onSubmitted!(),
@@ -375,8 +399,12 @@ class _VaultTextFieldState extends State<VaultTextField> {
                     : theme.textTheme.bodyLarge,
                 decoration: InputDecoration(
                   hintText: widget.hint,
-                  errorText: widget.error,
-                  errorMaxLines: 4,
+                  error: switch (widget.error) {
+                    null => null,
+                    final error => _FieldError(error),
+                  },
+                  // The border and the message show the error, not the buttons.
+                  suffixIconColor: theme.colorScheme.onSurfaceVariant,
                   suffixIcon: !widget.secret && widget.trailing == null
                       ? null
                       : Row(
@@ -407,7 +435,48 @@ class _VaultTextFieldState extends State<VaultTextField> {
   }
 }
 
-Widget _pasteMenu(BuildContext context, EditableTextState field) {
+class _FieldError extends StatelessWidget {
+  const _FieldError(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      liveRegion: true,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            Icons.error_outline_rounded,
+            size: 16,
+            color: theme.colorScheme.error,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              text,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Copying with a keyboard would skip the sensitive mark and the timer.
+final Map<Type, Action<Intent>> noCopying = {
+  CopySelectionTextIntent: CallbackAction<CopySelectionTextIntent>(
+    onInvoke: (_) => null,
+  ),
+};
+
+/// Paste and Select all, but no Copy, Cut, Share, Translate or other app's
+/// actions.
+Widget pasteMenu(BuildContext context, EditableTextState field) {
   final items = [
     for (final item in field.contextMenuButtonItems)
       if (item.type == ContextMenuButtonType.paste ||
@@ -467,7 +536,6 @@ class _NewPasswordFieldsState extends State<NewPasswordFields> {
     if (text == _checked) return; // Only the cursor moved.
     _checked = text;
     _report();
-    unawaited(widget.vault.api.touch().catchError((_) {})); // Still in use.
     try {
       final verdict = await widget.vault.api.checkPassword(text);
       if (mounted && _checked == text) {
@@ -654,7 +722,15 @@ class _PasswordDialogState extends State<_PasswordDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: AutofillGroup(
+      onDisposeAction: AutofillContextAction.cancel,
+      child: _dialog(context),
+    ),
+  );
+
+  Widget _dialog(BuildContext context) => AlertDialog(
     scrollable: true,
     title: Text(widget.title),
     content: Column(
@@ -677,7 +753,7 @@ class _PasswordDialogState extends State<_PasswordDialog> {
     ),
     actions: [
       TextButton(
-        onPressed: () => Navigator.pop(context, false),
+        onPressed: _busy ? null : () => Navigator.pop(context, false),
         child: const Text('Cancel'),
       ),
       FilledButton(
@@ -761,7 +837,7 @@ class _ClipStripState extends State<ClipStrip> {
   }
 
   Future<void> _clear() async {
-    var cleared = false;
+    bool? cleared;
     final done = await guardVault(
       context,
       () async => cleared = await widget.vault.api.clearClip(),
@@ -769,7 +845,9 @@ class _ClipStripState extends State<ClipStrip> {
     if (!done || !mounted) return;
     showMessage(
       context,
-      cleared
+      cleared == null
+          ? 'Android didn’t let Cliply check the clipboard. Try again.'
+          : cleared!
           ? 'Clipboard cleared'
           : 'Something else was copied since, so it was left alone.',
     );

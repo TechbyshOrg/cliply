@@ -266,7 +266,8 @@ class VaultApi {
     {'password': _bytes(current), 'new': _bytes(next)},
   );
 
-  Future<(List<VaultEntry>, int damaged)> entries() async {
+  /// `rebuilt` means that the list was unreadable and made again from the items.
+  Future<(List<VaultEntry>, int damaged, bool rebuilt)> entries() async {
     final map = (await _call<Map<Object?, Object?>>('entries'))!;
     return (
       [
@@ -274,6 +275,7 @@ class VaultApi {
           VaultEntry._(item! as Map<Object?, Object?>),
       ],
       map['damaged']! as int,
+      map['rebuilt'] == true,
     );
   }
 
@@ -344,7 +346,8 @@ class VaultApi {
   }
 
   /// False if something else was on the clipboard, which is then left alone.
-  Future<bool> clearClip() async => await _call<bool>('clearClip') ?? false;
+  /// Null if Android didn't let Cliply look.
+  Future<bool?> clearClip() => _call<bool>('clearClip');
 
   Future<String> generate({
     required int length,

@@ -38,6 +38,7 @@ class FakeVault {
   String? copied;
   int waitMs = 0;
   int damaged = 0;
+  bool rebuilt = false;
   int _ids = 0;
 
   String? biometricKind;
@@ -52,6 +53,10 @@ class FakeVault {
   Map<String, Object?>? backupPlan;
   bool _pending = false;
   bool saveCancelled = false;
+
+  /// Makes a password change wait, as real encryption does.
+  Completer<void>? changing;
+  bool dropDraftFails = false;
 
   Iterable<MethodCall> named(String method) =>
       calls.where((call) => call.method == method);
@@ -230,6 +235,7 @@ class FakeVault {
               },
           ],
           'damaged': damaged,
+          'rebuilt': rebuilt,
         };
       case 'check':
         return damaged;
@@ -270,6 +276,7 @@ class FakeVault {
         };
         return null;
       case 'dropDraft':
+        if (dropDraftFails) _fail('storage');
         draft = null;
         return null;
       case 'draft':
@@ -307,6 +314,7 @@ class FakeVault {
         return null;
       case 'changePassword':
         _check(args['password']);
+        await changing?.future;
         password = utf8.decode(args['new']! as List<int>);
         biometrics = false;
         return null;

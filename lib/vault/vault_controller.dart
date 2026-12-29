@@ -35,6 +35,13 @@ class VaultImport {
   final Future<bool> Function() removeSource;
 }
 
+/// Something to tell on the next page. [done] marks good news.
+class VaultNotice {
+  const VaultNotice(this.text, {this.done = false});
+  final String text;
+  final bool done;
+}
+
 enum RestoreMode { merge, replace }
 
 /// What the vault's pages show. Holds decrypted titles only while the vault is
@@ -56,10 +63,11 @@ class VaultController extends ChangeNotifier {
   VaultFailure? problem;
 
   /// Shown once on the locked page, or after unlocking.
-  String? notice;
+  VaultNotice? notice;
 
   List<VaultEntry> entries = const [];
   int damaged = 0;
+  bool rebuilt = false;
   VaultSettings settings = const VaultSettings();
   VaultDraft? draft;
 
@@ -152,7 +160,7 @@ class VaultController extends ChangeNotifier {
       if (reason == 'left') _promptOnce = true;
       if (_route != null && phase != VaultPhase.closing) {
         if (reason == 'idle' && phase == VaultPhase.open) {
-          notice = 'Locked after a period without use.';
+          notice = const VaultNotice('Locked after a period without use.');
         }
         _reset(status.exists ? VaultPhase.locked : phase);
         unawaited(_refreshLocked());
@@ -191,6 +199,7 @@ class VaultController extends ChangeNotifier {
     session++;
     entries = const [];
     damaged = 0;
+    rebuilt = false;
     settings = const VaultSettings();
     draft = null;
     setupPassword = null;
@@ -223,7 +232,7 @@ class VaultController extends ChangeNotifier {
 
   Future<void> _load() async {
     final now = session;
-    final (loaded, unreadable) = await api.entries();
+    final (loaded, unreadable, remade) = await api.entries();
     final loadedSettings = await api.settings();
     final loadedDraft = await api.draft();
     if (now != session) throw const VaultFailure('locked');
@@ -232,6 +241,7 @@ class VaultController extends ChangeNotifier {
     if (status.biometricKind != null) setupPassword = password;
     entries = loaded;
     damaged = unreadable;
+    rebuilt = remade;
     settings = loadedSettings;
     draft = loadedDraft;
     notifyListeners();
@@ -306,10 +316,11 @@ class VaultController extends ChangeNotifier {
 
   Future<void> _reloadEntries() async {
     final now = session;
-    final (loaded, unreadable) = await api.entries();
+    final (loaded, unreadable, remade) = await api.entries();
     if (now != session) return;
     entries = loaded;
     damaged = unreadable;
+    rebuilt = remade;
     notifyListeners();
   }
 
@@ -330,8 +341,8 @@ class VaultController extends ChangeNotifier {
   }
 
   Future<void> dropDraft() async {
+    await api.dropDraft();
     draft = null;
-    await _quietly(api.dropDraft());
   }
 
   /// Returns true if the vault locked itself after copying.
@@ -343,7 +354,10 @@ class VaultController extends ChangeNotifier {
     final locked = await api.copy(entry.id, field, lock: lock);
     HapticFeedback.lightImpact();
     if (locked) {
-      notice = '${fieldLabel(field, entry.type)} copied and vault locked.';
+      notice = VaultNotice(
+        '${fieldLabel(field, entry.type)} copied and vault locked.',
+        done: true,
+      );
       notifyListeners();
     }
     return locked;
@@ -378,7 +392,7 @@ class VaultController extends ChangeNotifier {
   Future<void> backup(String password, String backupPassword) async {
     final now = DateTime.now();
     String two(int n) => n.toString().padLeft(2, '0');
-    String result;
+    VaultNotice result;
     try {
       final saved = await api.backup(
         password: password,
@@ -386,14 +400,19 @@ class VaultController extends ChangeNotifier {
         name: 'vault-${now.year}-${two(now.month)}-${two(now.day)}.cliplyvault',
       );
       result = saved
-          ? 'Backup saved and checked. Keep its password somewhere safe.'
-          : 'No backup was saved.';
+          ? const VaultNotice(
+              'Backup saved and checked. Keep its password somewhere safe.',
+              done: true,
+            )
+          : const VaultNotice('No backup was saved.');
     } on VaultFailure catch (e) {
       if (phase == VaultPhase.open) rethrow; // The picker never opened.
-      result =
-          'The backup couldn’t be saved there, so no file was kept. Try '
-          'another location.';
-      if (e.code == 'picker') result = e.message;
+      result = VaultNotice(
+        e.code == 'picker'
+            ? e.message
+            : 'The backup couldn’t be saved there, so no file was kept. Try '
+                  'another location.',
+      );
     }
     notice = result;
     notifyListeners();
@@ -407,7 +426,9 @@ class VaultController extends ChangeNotifier {
       restoring = mode;
       restoreFile = name;
     } on VaultFailure catch (e) {
-      notice = e.code == 'storage' ? 'The file couldn’t be read.' : e.message;
+      notice = VaultNotice(
+        e.code == 'storage' ? 'The file couldn’t be read.' : e.message,
+      );
     }
     if (_route == null || phase == VaultPhase.closing) return;
     // Rebuilds the pages with the restore page on top, once unlocked if needed.
@@ -433,7 +454,7 @@ class VaultController extends ChangeNotifier {
       replaceExisting: status.exists || phase == VaultPhase.broken,
     );
     restoring = null;
-    notice = 'Restored ${countItems(count)}.';
+    notice = VaultNotice('Restored ${countItems(count)}.', done: true);
     setupPassword = password;
     await _refresh();
   }
@@ -441,7 +462,7 @@ class VaultController extends ChangeNotifier {
   Future<void> destroy() async {
     await api.destroy();
     restoring = null;
-    notice = 'The vault was deleted.';
+    notice = const VaultNotice('The vault was deleted.', done: true);
     await _refresh();
   }
 
@@ -452,10 +473,10 @@ class VaultController extends ChangeNotifier {
     return paste;
   }
 
-  String? takeNotice() {
-    final text = notice;
+  VaultNotice? takeNotice() {
+    final taken = notice;
     notice = null;
-    return text;
+    return taken;
   }
 }
 

@@ -20,7 +20,7 @@ class _LockedPageState extends State<LockedPage> {
   final _password = TextEditingController();
   final _focus = FocusNode();
   late final AppLifecycleListener _lifecycle;
-  String? _notice;
+  VaultNotice? _notice;
   late final int _session;
   Timer? _timer;
   DateTime? _waitUntil;
@@ -143,8 +143,7 @@ class _LockedPageState extends State<LockedPage> {
                     '${kind == 'fingerprint' ? 'your fingerprint' : kind}.'
               : 'Enter your master password.',
         ),
-        if (_notice != null)
-          NoteBox(_notice!, icon: Icons.check_circle_outline_rounded),
+        if (_notice case final notice?) NoteBox.notice(notice),
         ValueListenableBuilder(
           valueListenable: _vault.clip,
           builder: (context, clip, _) => clip == null
@@ -169,21 +168,18 @@ class _LockedPageState extends State<LockedPage> {
             'unlock. Enter your password, then turn it on again in Vault '
             'settings.',
           ),
-        AutofillGroup(
-          onDisposeAction: AutofillContextAction.cancel,
-          child: VaultTextField(
-            label: 'Master password',
-            controller: _password,
-            focusNode: _focus,
-            secret: true,
-            enabled: wait == null,
-            // With biometrics on, the keyboard would only cover the prompt.
-            autofocus: !status.canUseBiometrics && wait == null,
-            action: TextInputAction.done,
-            autofillHints: const [AutofillHints.password],
-            error: _error,
-            onSubmitted: _unlock,
-          ),
+        VaultTextField(
+          label: 'Master password',
+          controller: _password,
+          focusNode: _focus,
+          secret: true,
+          enabled: wait == null,
+          // With biometrics on, the keyboard would only cover the prompt.
+          autofocus: !status.canUseBiometrics && wait == null,
+          action: TextInputAction.done,
+          autofillHints: const [AutofillHints.password],
+          error: _error,
+          onSubmitted: _unlock,
         ),
         FilledButton(
           onPressed: _busy || wait != null || _password.text.isEmpty
@@ -297,11 +293,12 @@ class _DeleteVaultPageState extends State<DeleteVaultPage> {
     final backup = widget.vault.settings.lastBackup;
     return VaultPage(
       title: 'Delete vault',
+      busy: _busy,
       footer: Row(
         children: [
           Expanded(
             child: OutlinedButton(
-              onPressed: () => Navigator.pop(context),
+              onPressed: _busy ? null : () => Navigator.pop(context),
               child: const Text('Cancel'),
             ),
           ),
@@ -380,7 +377,7 @@ class BrokenPage extends StatelessWidget {
       onBack: vault.close,
       padding: const EdgeInsets.fromLTRB(24, 40, 24, 24),
       children: [
-        if (vault.takeNotice() case final notice?) NoteBox(notice),
+        if (vault.takeNotice() case final notice?) NoteBox.notice(notice),
         PageHeading(
           Icons.warning_amber_rounded,
           code == 'newer' ? 'Update Cliply' : 'The vault can’t be opened',
@@ -407,6 +404,9 @@ class BrokenPage extends StatelessWidget {
           ),
           const SizedBox(height: Space.s),
           TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
             onPressed: () => pushVaultPage(context, DeleteVaultPage(vault)),
             child: const Text('Delete the vault'),
           ),

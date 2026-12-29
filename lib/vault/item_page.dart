@@ -7,6 +7,7 @@ import 'package:cliply/vault/vault_api.dart';
 import 'package:cliply/vault/vault_controller.dart';
 import 'package:cliply/vault/vault_widgets.dart';
 import 'package:cliply/widgets/bottom_bar.dart';
+import 'package:cliply/widgets/feedback.dart';
 import 'package:flutter/material.dart';
 
 class VaultItemPage extends StatefulWidget {
@@ -131,7 +132,10 @@ class _VaultItemPageState extends State<VaultItemPage> {
                 ),
                 if (hasSecret)
                   Text(
-                    tapped
+                    MediaQuery.accessibleNavigationOf(context)
+                        ? 'A value you show is read aloud. Use headphones if '
+                              'others could hear it.'
+                        : tapped
                         ? 'Tap the eye to see a value for 10 seconds.'
                         : 'Press and hold the eye to see a value.',
                     style: theme.textTheme.bodySmall,
@@ -264,8 +268,9 @@ class _SecretRowState extends State<SecretRow> {
       );
       // Released while it was being decrypted: never shown at all.
       if (mounted && _wanted) setState(() => _value = value);
-    } on VaultFailure {
+    } on VaultFailure catch (e) {
       _hide();
+      if (mounted && e.code != 'locked') showError(context, e.message);
     }
   }
 
@@ -323,12 +328,17 @@ class _SecretRowState extends State<SecretRow> {
           IconButton(
             tooltip: value == null ? 'Show $name' : 'Hide $name',
             icon: icon,
+            style: value == null
+                ? null
+                : IconButton.styleFrom(
+                    backgroundColor: scheme.primaryContainer,
+                  ),
             onPressed: _toggle,
           )
         else
           Semantics(
             button: true,
-            label: 'Show $name for 10 seconds',
+            label: value == null ? 'Show $name for 10 seconds' : 'Hide $name',
             onTap: _toggle,
             child: Listener(
               onPointerDown: (_) => _show(),

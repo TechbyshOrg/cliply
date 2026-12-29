@@ -29,7 +29,7 @@ class IntroPage extends StatelessWidget {
       ],
     ),
     children: [
-      if (vault.takeNotice() case final notice?) NoteBox(notice),
+      if (vault.takeNotice() case final notice?) NoteBox.notice(notice),
       const PageHeading(Icons.lock_rounded, 'Private Vault'),
       if (vault.pendingImport != null)
         const LeadText(
@@ -91,6 +91,7 @@ class _NewVaultPageState extends State<NewVaultPage> {
   @override
   Widget build(BuildContext context) => VaultPage(
     title: 'Master password',
+    busy: _busy,
     footer: Row(
       children: [
         Expanded(
@@ -189,6 +190,7 @@ class _BiometricOfferPageState extends State<BiometricOfferPage> {
     final kind = widget.vault.status.biometricKind ?? 'biometrics';
     final finger = kind == 'fingerprint';
     return VaultPage(
+      busy: _busy,
       padding: const EdgeInsets.fromLTRB(24, 4, 24, 24),
       footer: Column(
         mainAxisSize: MainAxisSize.min,
@@ -200,7 +202,7 @@ class _BiometricOfferPageState extends State<BiometricOfferPage> {
           ),
           const SizedBox(height: Space.s),
           OutlinedButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: _busy ? null : () => Navigator.pop(context),
             child: const Text('Use password only'),
           ),
         ],

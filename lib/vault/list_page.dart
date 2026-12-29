@@ -36,7 +36,7 @@ class _VaultListPageState extends State<VaultListPage> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final notice = _vault.takeNotice();
-      if (notice != null && mounted) showMessage(context, notice);
+      if (notice != null && mounted) showMessage(context, notice.text);
     });
   }
 
@@ -75,6 +75,7 @@ class _VaultListPageState extends State<VaultListPage> {
   }
 
   Future<void> _add() async {
+    FocusManager.instance.primaryFocus?.unfocus();
     final type = await showModalBottomSheet<VaultType>(
       context: context,
       isScrollControlled: true,
@@ -126,20 +127,7 @@ class _VaultListPageState extends State<VaultListPage> {
       return Scaffold(
         appBar: AppBar(
           leading: BackButton(onPressed: _vault.close),
-          title: Row(
-            children: [
-              const Flexible(
-                child: Text('Private Vault', overflow: TextOverflow.ellipsis),
-              ),
-              const SizedBox(width: Space.s),
-              Icon(
-                Icons.lock_open_rounded,
-                size: 16,
-                semanticLabel: 'Unlocked',
-                color: theme.colorScheme.primary,
-              ),
-            ],
-          ),
+          title: const Text('Private Vault'),
           actions: [
             IconButton(
               tooltip: 'Vault settings',
@@ -168,7 +156,15 @@ class _VaultListPageState extends State<VaultListPage> {
                     ),
                     sliver: SliverList.list(
                       children: [
-                        if (_vault.damaged > 0) _damageNote(),
+                        if (_vault.damaged > 0)
+                          _damageNote()
+                        else if (_vault.rebuilt)
+                          const NoteBox(
+                            'Part of the vault was damaged, so Cliply made '
+                            'this list again from the items it could read. '
+                            'Check that nothing is missing or out of date.',
+                            icon: Icons.warning_amber_rounded,
+                          ),
                         if (!empty) ...[
                           _searchField(),
                           const SizedBox(height: Space.m),
@@ -333,8 +329,12 @@ class VaultSearchField extends StatelessWidget {
   final TextEditingController controller;
 
   @override
-  Widget build(BuildContext context) => TextField(
+  Widget build(BuildContext context) =>
+      Actions(actions: noCopying, child: _field(context));
+
+  Widget _field(BuildContext context) => TextField(
     controller: controller,
+    contextMenuBuilder: pasteMenu,
     textInputAction: TextInputAction.search,
     autocorrect: false,
     enableSuggestions: false,

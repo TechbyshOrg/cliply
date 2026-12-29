@@ -326,6 +326,7 @@ class _ChangePasswordPageState extends State<ChangePasswordPage> {
   @override
   Widget build(BuildContext context) => VaultPage(
     title: 'Change master password',
+    busy: _busy,
     footer: Row(
       children: [
         Expanded(

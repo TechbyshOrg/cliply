@@ -117,6 +117,7 @@ class _CreateBackupPageState extends State<CreateBackupPage> {
   @override
   Widget build(BuildContext context) => VaultPage(
     title: 'Create backup',
+    busy: _busy,
     footer: Row(
       children: [
         Expanded(
@@ -260,6 +261,7 @@ class _RestorePageState extends State<RestorePage> {
       },
       child: VaultPage(
         title: 'Restore backup',
+        busy: _busy,
         footer: Row(
           children: [
             Expanded(
@@ -347,6 +349,7 @@ class _ReplacePageState extends State<_ReplacePage> {
       },
       child: VaultPage(
         title: 'Restore backup',
+        busy: _busy,
         footer: Row(
           children: [
             Expanded(

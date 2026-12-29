@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:cliply/vault/vault_api.dart';
@@ -180,6 +181,20 @@ void main() {
       );
       await app.unlock();
       expect(app.showsVault, isTrue);
+    });
+
+    testWidgets('keyboards are told that a hidden password is a password', (
+      tester,
+    ) async {
+      final app = await start(tester);
+      await app.open();
+      EditableText field() => tester.widget(find.byType(EditableText));
+      // Together with `obscureText`, "visiblePassword" would win on Android.
+      expect(field().obscureText, isTrue);
+      expect(field().keyboardType, TextInputType.text);
+      await app.tapTooltip('Show master password');
+      expect(field().obscureText, isFalse);
+      expect(field().keyboardType, TextInputType.visiblePassword);
     });
 
     testWidgets('waiting counts down and then allows another try', (
@@ -408,6 +423,7 @@ void main() {
       );
       final app = await start(tester, open: true);
       await app.tap('Harbor Mail');
+      expect(find.textContaining('Use headphones'), findsOneWidget);
       await app.tapTooltip('Show password');
       expect(find.text('Teal-Kite-Orbit-52'), findsOneWidget);
       await tester.pump(const Duration(seconds: 9));
@@ -478,6 +494,54 @@ void main() {
       await app.tap('Discard');
       expect(app.vault.draft, isNull);
       expect(app.showsVault, isTrue);
+    });
+
+    testWidgets('a draft that can’t be removed is not said to be discarded', (
+      tester,
+    ) async {
+      final app = await start(tester, open: true);
+      await app.tap('New item');
+      await app.tap(find.text('Private text').last);
+      await app.enter(0, 'Alarm panel');
+      app.vault.dropDraftFails = true;
+      await app.back();
+      await app.tap('Discard');
+      expect(find.text('Alarm panel'), findsOneWidget);
+      expect(find.textContaining('went wrong'), findsOneWidget);
+      app.vault.dropDraftFails = false;
+      await app.back();
+      await app.tap('Discard');
+      expect(app.showsVault, isTrue);
+      expect(app.vault.draft, isNull);
+    });
+
+    testWidgets('the search field offers no way to copy or share', (
+      tester,
+    ) async {
+      final app = await start(tester, open: true);
+      await app.enter(0, 'harbor');
+      final state = tester.state<EditableTextState>(find.byType(EditableText));
+      state.updateEditingValue(
+        const TextEditingValue(
+          text: 'harbor',
+          selection: TextSelection(baseOffset: 0, extentOffset: 6),
+        ),
+      );
+      await tester.pump();
+      state.showToolbar();
+      await tester.pumpAndSettle();
+      for (final action in ['Copy', 'Cut', 'Share', 'Look Up']) {
+        expect(find.text(action), findsNothing);
+      }
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(app.platform.clipboard, isNull);
+    });
+
+    testWidgets('a list made again after damage says so', (tester) async {
+      await start(tester, open: true, vault: (vault) => vault.rebuilt = true);
+      expect(find.textContaining('made this list again'), findsOneWidget);
     });
 
     testWidgets('fields keep to themselves', (tester) async {
@@ -560,6 +624,27 @@ void main() {
       expect(app.vault.settings['lockAfterCopy'], isFalse);
     });
 
+    testWidgets('a password change can’t be left before its outcome is known', (
+      tester,
+    ) async {
+      final app = await start(tester, open: true);
+      app.vault.changing = Completer();
+      await app.tapTooltip('Vault settings');
+      await app.tap('Change master password');
+      await app.enter(0, master);
+      await app.enter(1, FakeVault.backupPassword);
+      await app.enter(2, FakeVault.backupPassword);
+      await tester.tap(find.text('Change password'));
+      await tester.pump();
+      await tester.tap(find.byType(BackButton));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Current master password'), findsOneWidget);
+      app.vault.changing!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Master password changed'), findsOneWidget);
+      expect(find.text('Vault settings'), findsOneWidget);
+    });
+
     testWidgets('turning biometrics on asks for the master password', (
       tester,
     ) async {
@@ -632,6 +717,7 @@ void main() {
       await app.enter(2, FakeVault.backupPassword);
       await app.tap('Choose location');
       expect(find.text('No backup was saved.'), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle_outline_rounded), findsNothing);
     });
 
     testWidgets('merging continues after unlocking and asks first', (
@@ -712,6 +798,18 @@ void main() {
       await app.back();
       expect(find.text('Undo'), findsNothing);
       expect(find.text('Locker'), findsNothing);
+    });
+
+    testWidgets('going back from a move cancels it for good', (tester) async {
+      final app = await start(tester, clips: true);
+      await app.moveToVault('Locker');
+      await app.unlock();
+      await app.back();
+      expect(app.saved, hasLength(3));
+      expect(app.vault.protected, isFalse);
+      await app.open();
+      await app.unlock();
+      expect(app.showsVault, isTrue);
     });
 
     testWidgets('a failed move keeps the clip', (tester) async {

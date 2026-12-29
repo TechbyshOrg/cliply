@@ -100,18 +100,22 @@ Future<_SecretChoice?> _askAboutSecret(BuildContext context, bool offerVault) =>
             'aren’t encrypted${offerVault ? ', so save it in Private Vault '
                       'instead.' : '. Private Vault is a safer place for it.'}',
           ),
-          actionsOverflowButtonSpacing: 4,
           actions: [
-            TextButton(onPressed: choose, child: const Text('Cancel')),
-            TextButton(
-              onPressed: () => choose(_SecretChoice.clip),
-              child: const Text('Save in a normal clip anyway'),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (offerVault)
+                  FilledButton(
+                    onPressed: () => choose(_SecretChoice.vault),
+                    child: const Text('Save to vault'),
+                  ),
+                TextButton(
+                  onPressed: () => choose(_SecretChoice.clip),
+                  child: const Text('Save in a normal clip anyway'),
+                ),
+                TextButton(onPressed: choose, child: const Text('Cancel')),
+              ],
             ),
-            if (offerVault)
-              FilledButton(
-                onPressed: () => choose(_SecretChoice.vault),
-                child: const Text('Save to vault'),
-              ),
           ],
         );
       },

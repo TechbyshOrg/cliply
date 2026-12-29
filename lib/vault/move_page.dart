@@ -58,14 +58,25 @@ class _MoveClipPageState extends State<MoveClipPage> {
       // Told below.
     }
     vault.notice = removed
-        ? 'Moved to your vault'
-        : 'Saved in your vault, but the normal clip is still there. Delete it '
-              'yourself.';
+        ? const VaultNotice('Moved to your vault', done: true)
+        : const VaultNotice(
+            'Saved in your vault, but the normal clip is still there. Delete it '
+            'yourself.',
+          );
     await vault.retry();
   }
 
   @override
-  Widget build(BuildContext context) => VaultPage(
+  Widget build(BuildContext context) => PopScope(
+    // Going back means the same as Cancel.
+    canPop: false,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop && !_busy) widget.vault.close();
+    },
+    child: _page(context),
+  );
+
+  Widget _page(BuildContext context) => VaultPage(
     title: 'Move to vault',
     footer: Row(
       children: [
