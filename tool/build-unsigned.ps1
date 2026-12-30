@@ -62,13 +62,13 @@ try {
     Invoke-Step 'Copying the commit' { git clone --quiet --no-checkout $Repo $work }
     Set-Location -LiteralPath $work
     Invoke-Step 'Checking it out' { git -c advice.detachedHead=false checkout --quiet $Commit }
-    if (Get-ChildItem -LiteralPath $work -Recurse -Include key.properties, *.jks, *.keystore) { throw 'The commit contains signing files.' }
+    if ((git ls-files) -match '(^|/)key\.properties$|\.(jks|keystore|p12|pfx)$') { throw 'The commit contains signing files.' }
 
-    $name = @("--build-name=$version", "--build-number=$code")
+    $versionArguments = @("--build-name=$version", "--build-number=$code")
     Invoke-Step 'Getting packages' { flutter pub get --enforce-lockfile }
     # The same commands as the workflows.
-    Invoke-Step 'Building the APK' { flutter build apk --release --obfuscate --split-debug-info=build/symbols/apk @name }
-    Invoke-Step 'Building the AAB' { flutter build appbundle --release --obfuscate --split-debug-info=build/symbols/aab @name }
+    Invoke-Step 'Building the APK' { flutter build apk --release --obfuscate --split-debug-info=build/symbols/apk @versionArguments }
+    Invoke-Step 'Building the AAB' { flutter build appbundle --release --obfuscate --split-debug-info=build/symbols/aab @versionArguments }
 
     $apk = 'build\app\outputs\flutter-apk\app-release.apk'
     $badging = (& "$($tools.FullName)\aapt2.exe" dump badging $apk) -join "`n"
