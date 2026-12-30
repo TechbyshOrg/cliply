@@ -346,6 +346,7 @@ class VaultSearchField extends StatelessWidget {
 
   Widget _field(BuildContext context) => TextField(
     controller: controller,
+    onTapOutside: (_) => primaryFocus?.unfocus(),
     contextMenuBuilder: pasteMenu,
     textInputAction: TextInputAction.search,
     autocorrect: false,

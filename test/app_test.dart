@@ -205,6 +205,19 @@ void main() {
     expect(app.saved.firstWhere((i) => i.title == 'Beta').pinned, isTrue);
   });
 
+  testWidgets('the keyboard stays closed after leaving the search', (
+    tester,
+  ) async {
+    final app = await Harness.start(tester, items: [clip(1, 'Alpha', 'a')]);
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    await app.tapTooltip('More actions');
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
+
   testWidgets('rapid pin taps toggle the current state without errors', (
     tester,
   ) async {

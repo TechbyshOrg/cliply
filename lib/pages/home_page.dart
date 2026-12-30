@@ -579,6 +579,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             children: [
               TextField(
                 controller: _search,
+                // Or the keyboard returns after every menu, dialog and page.
+                onTapOutside: (_) => primaryFocus?.unfocus(),
                 textInputAction: TextInputAction.search,
                 autocorrect: false,
                 style: Theme.of(context).textTheme.bodyLarge,
