@@ -247,10 +247,10 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
             "import" -> work(call, result) { engine.import(ticket, ItemType.TEXT, call.fields()) }
             "delete" -> work(call, result) { engine.delete(ticket, call.text("id")) }
             // Taken and encrypted now, before the vault can lock. Only writing it has to wait its turn.
-            "saveDraft" -> keepDraft(result, ticket, call.arguments) {
-                VaultEngine.Draft(call.argument("id"), ItemType.named(call.text("type")), call.fields())
+            "saveDraft" -> keepDraft(result, call.arguments) {
+                engine.holdDraft(ticket, VaultEngine.Draft(call.argument("id"), ItemType.named(call.text("type")), call.fields()))
             }
-            "dropDraft" -> keepDraft(result, ticket, null) { null }
+            "dropDraft" -> keepDraft(result, null, engine::holdRemoval)
             "draft" -> work(call, result, ticket) {
                 engine.draft(ticket)?.let { draft ->
                     mapOf(
@@ -380,8 +380,8 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
         else -> error("storage", null, null)
     }
 
-    private fun keepDraft(result: MethodChannel.Result, ticket: Long, secrets: Any?, draft: () -> VaultEngine.Draft?) {
-        val held = runCatching { engine.holdDraft(ticket, draft()) }
+    private fun keepDraft(result: MethodChannel.Result, secrets: Any?, hold: () -> Unit) {
+        val held = runCatching(hold)
         erase(secrets)
         held.exceptionOrNull()?.let { return result.report(it) }
         work(null, result) { engine.writeDraft() }

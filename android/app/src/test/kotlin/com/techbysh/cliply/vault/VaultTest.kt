@@ -118,7 +118,7 @@ class VaultTest {
         save(ticket(), null, ItemType.LOGIN, login(title, password))
 
     private fun VaultEngine.saveDraft(ticket: Long, draft: VaultEngine.Draft?) {
-        holdDraft(ticket, draft)
+        if (draft == null) holdRemoval() else holdDraft(ticket, draft)
         writeDraft()
     }
 
@@ -615,7 +615,6 @@ class VaultTest {
         expect(VaultError.LOCKED) { engine.holdDraft(old, note("late")) }
         engine.unlock(engine.ticket(), PASSWORD.b())
         expect(VaultError.LOCKED) { engine.holdDraft(old, note("late")) }
-        expect(VaultError.LOCKED) { engine.holdDraft(old, null) }
         engine.writeDraft()
         assertNull(engine.draft(engine.ticket()))
         clock.now += 61_000
@@ -633,7 +632,7 @@ class VaultTest {
         // Typed and discarded at once, then locked before either was written.
         engine.saveDraft(engine.ticket(), note("first"))
         engine.holdDraft(engine.ticket(), note("second"))
-        engine.holdDraft(engine.ticket(), null)
+        engine.holdRemoval()
         engine.lock()
         engine.writeDraft()
         engine.writeDraft()
@@ -655,6 +654,119 @@ class VaultTest {
         engine.create(engine.ticket(), PASSWORD.b())
         engine.writeDraft()
         assertNull(engine.draft(engine.ticket()))
+    }
+
+    @Test fun aDiscardCountsEvenIfTheVaultLockedFirst() {
+        created()
+        engine.saveDraft(engine.ticket(), note("unwanted"))
+        engine.holdDraft(engine.ticket(), note("unwanted, longer"))
+        engine.lock()
+        engine.holdRemoval() // "Discard" was tapped, but Home came first.
+        repeat(3) { engine.writeDraft() }
+        engine.unlock(engine.ticket(), PASSWORD.b())
+        assertNull(draftText())
+        // A removal isn't tied to a vault key either.
+        engine.saveDraft(engine.ticket(), note("unwanted"))
+        engine.holdRemoval()
+        engine.changePassword(engine.ticket(), PASSWORD.b(), OTHER.b())
+        engine.writeDraft()
+        assertNull(draftText())
+        engine.holdRemoval()
+        engine.destroy()
+        engine.writeDraft()
+        assertFalse(storage.exists())
+    }
+
+    @Test fun aDraftThatCannotBeStoredIsNeverReportedAsStored() {
+        created()
+        // Two quick changes, both waiting. The first write fails and must not hide it from the second.
+        engine.holdDraft(engine.ticket(), note("one"))
+        engine.holdDraft(engine.ticket(), note("two"))
+        db.failAfter = 0
+        expect(VaultError.STORAGE) { engine.writeDraft() }
+        expect(VaultError.STORAGE) { engine.writeDraft() }
+        db.failAfter = -1
+        engine.writeDraft()
+        assertEquals("two", draftText())
+        // A removal that failed is still owed, and a save settles it.
+        engine.holdRemoval()
+        db.failAfter = 0
+        expect(VaultError.STORAGE) { engine.writeDraft() }
+        db.failAfter = -1
+        engine.holdDraft(engine.ticket(), note("three"))
+        db.failAfter = 0
+        expect(VaultError.STORAGE) { engine.writeDraft() }
+        db.failAfter = -1
+        engine.save(engine.ticket(), null, ItemType.TEXT, mapOf(Field.TITLE to "T".b(), Field.TEXT to "three".b()))
+        engine.writeDraft()
+        assertNull(draftText())
+    }
+
+    @Test fun quickTypingWritesOnlyTheNewestDraft() {
+        created()
+        var writes = 0
+        for (n in 1..50) engine.holdDraft(engine.ticket(), note("word $n"))
+        db.onWrite = { writes++ }
+        repeat(50) { engine.writeDraft() }
+        db.onWrite = {}
+        assertEquals(1, writes)
+        assertEquals("word 50", draftText())
+    }
+
+    private class FakeBoard(vararg looks: ClipTracker.Holds) : ClipTracker.Board {
+        val looks = ArrayDeque(looks.toList())
+        var clears = 0
+        override fun look(note: ClipNote) = looks.removeFirst()
+        override fun clear() { clears++ }
+    }
+
+    private fun tracker(board: FakeBoard) = ClipTracker(ClipNote("ab12", 30_000, 100_000, 7, false), board)
+
+    @Test fun clearingIsConfirmedOnlyAfterLookingAgain() {
+        val (ours, other, empty, unknown) = ClipTracker.Holds.entries
+        fun outcome(vararg looks: ClipTracker.Holds): Pair<ClipTracker.Outcome, Int> {
+            val manual = FakeBoard(*looks)
+            val automatic = FakeBoard(*looks)
+            val result = tracker(manual).clearNow()
+            assertEquals(result, tracker(automatic).check(100_000).outcome)
+            assertEquals(manual.clears, automatic.clears)
+            return result to manual.clears
+        }
+        assertEquals(ClipTracker.Outcome.CLEARED to 1, outcome(ours, empty))
+        assertEquals(ClipTracker.Outcome.REPLACED to 1, outcome(ours, other))
+        assertEquals(ClipTracker.Outcome.UNKNOWN to 1, outcome(ours, unknown)) // Was taken for success.
+        assertEquals(ClipTracker.Outcome.FAILED to 1, outcome(ours, ours))
+        // Nothing that isn't recognised as Cliply's own copy is touched.
+        assertEquals(ClipTracker.Outcome.REPLACED to 0, outcome(other))
+        assertEquals(ClipTracker.Outcome.UNKNOWN to 0, outcome(unknown))
+        assertEquals(ClipTracker.Outcome.CLEARED to 0, outcome(empty))
+    }
+
+    @Test fun clearingIsTriedAgainOnlyAFewTimesAndNeverBlindly() {
+        val (ours, other, _, unknown) = ClipTracker.Holds.entries
+        val board = FakeBoard(*Array(40) { ours })
+        val copy = tracker(board)
+        assertEquals(10_000L, copy.check(90_000).again) // Not yet.
+        assertTrue(copy.note.seen) // So finding nothing later means something.
+        repeat(ClipTracker.MAX_TRIES) { assertEquals(ClipTracker.RETRY_MS, copy.check(100_000).again) }
+        repeat(5) { assertNull(copy.check(200_000).again) }
+        assertEquals(ClipTracker.MAX_TRIES, board.clears)
+        copy.returned()
+        copy.check(200_000)
+        assertEquals(ClipTracker.MAX_TRIES + 1, board.clears)
+
+        // Something else was copied between two tries.
+        val replaced = FakeBoard(ours, unknown, other)
+        tracker(replaced).run {
+            assertEquals(ClipTracker.RETRY_MS, check(100_000).again)
+            assertEquals(ClipTracker.Outcome.REPLACED, check(102_000).outcome)
+        }
+        assertEquals(1, replaced.clears)
+        // Hidden before the time is up: looked at again when it is, then only on return.
+        tracker(FakeBoard(unknown, unknown)).run {
+            assertEquals(5_000L, check(95_000).again)
+            assertNull(check(100_000).again)
+        }
     }
 
     @Test fun aCopyIsFollowedAcrossARestartOfCliply() {

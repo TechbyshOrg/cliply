@@ -876,6 +876,7 @@ class _ClipStripState extends State<ClipStrip> {
       () async => outcome = await widget.vault.api.clearClip(),
     );
     if (!done || !mounted) return;
+    if (outcome == ClearOutcome.none) widget.vault.clip.value = null;
     showMessage(context, switch (outcome) {
       ClearOutcome.cleared => 'Clipboard cleared',
       ClearOutcome.replaced =>
@@ -885,6 +886,7 @@ class _ClipStripState extends State<ClipStrip> {
             'still be there. Copy something else to replace it.',
       ClearOutcome.failed =>
         'Your copy is still there. Copy something else to replace it.',
+      ClearOutcome.none => 'No copy is waiting to be cleared.',
     });
   }
 

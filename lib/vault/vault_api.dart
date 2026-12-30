@@ -151,11 +151,14 @@ enum ClearOutcome {
   /// The copy was no longer there. Whatever is there now was left alone.
   replaced,
 
-  /// Android didn't let Cliply look, so nothing was done.
+  /// Android didn't let Cliply look, before or after clearing.
   unknown,
 
   /// Cliply asked for it, but the copy is still there.
   failed,
+
+  /// No copy was waiting to be cleared.
+  none,
 }
 
 class ClipCountdown {

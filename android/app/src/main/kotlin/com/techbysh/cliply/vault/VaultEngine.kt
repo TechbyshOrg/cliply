@@ -446,8 +446,10 @@ class VaultEngine(
         val now = clock.wall()
         val created = id?.let { read(it) }?.run { wipe(); created } ?: now
         val item = VaultItem.validated(id ?: newId(), type, created, now, fields)
+        val typed = synchronized(monitor) { heldDraft }
         // Together with its draft, which would otherwise come back as a second copy.
         store(listOf(item)) { db.putMeta(DRAFT, null) }
+        synchronized(monitor) { if (heldDraft === typed) heldDraft = null }
         item.id
     }
 
@@ -568,21 +570,19 @@ class VaultEngine(
     // Unsaved edits, kept encrypted so that locking doesn't lose them
 
     /**
-     * Accepts [draft], or its removal if null, while the vault is open. It is encrypted at once, so
-     * the vault can lock a moment later without losing it: only ciphertext waits for [writeDraft].
-     * Safe from any thread and never waits for a running operation.
+     * Accepts [draft] while the vault is open. It is encrypted at once, so the vault can lock a
+     * moment later without losing it: only ciphertext waits for [writeDraft]. Safe from any thread
+     * and never waits for a running operation.
      */
-    fun holdDraft(ticket: Long, draft: Draft?) {
+    fun holdDraft(ticket: Long, draft: Draft) {
         val (session, key) = current(ticket)
         try {
             val now = synchronized(monitor) { era }
-            val sealed = draft?.let {
-                val plain = encode(it, session)
-                try {
-                    VaultCrypto.seal(key, plain, aad(Kind.DRAFT, session.vaultId))
-                } finally {
-                    plain.fill(0)
-                }
+            val plain = encode(draft, session)
+            val sealed = try {
+                VaultCrypto.seal(key, plain, aad(Kind.DRAFT, session.vaultId))
+            } finally {
+                plain.fill(0)
             }
             synchronized(monitor) {
                 if (ticket != epoch) fail(VaultError.LOCKED)
@@ -594,18 +594,28 @@ class VaultEngine(
     }
 
     /**
-     * Stores what [holdDraft] accepted last, also after locking. Runs in turn with everything else,
-     * so a draft can't return after the save or removal that followed it.
+     * Accepts the removal of the draft. Also from a vault that locked a moment ago: a discard the
+     * person has confirmed must count, and removing needs no key.
+     */
+    fun holdRemoval() = synchronized(monitor) { heldDraft = HeldDraft(null, era) }
+
+    /**
+     * Stores what was accepted last, also after locking. Runs in turn with everything else, so a
+     * draft can't return after the save or removal that followed it. During quick typing, only the
+     * newest of the waiting drafts is written. One that fails stays, so that a later call for the
+     * same draft tries again instead of reporting success.
      */
     fun writeDraft() {
-        val held = synchronized(monitor) { heldDraft.also { heldDraft = null } } ?: return
-        if (held.era == synchronized(monitor) { era }) storage.open().putMeta(DRAFT, held.sealed)
+        val held = synchronized(monitor) { heldDraft } ?: return
+        val wanted = held.sealed == null || held.era == synchronized(monitor) { era }
+        if (wanted && storage.exists()) storage.open().putMeta(DRAFT, held.sealed)
+        synchronized(monitor) { if (heldDraft === held) heldDraft = null }
     }
 
-    /** The vault key changed or is gone, so nothing encrypted before may be written any more. */
+    /** The vault key changed or is gone, so no draft encrypted before may be written any more. */
     private fun newEra() = synchronized(monitor) {
         era++
-        heldDraft = null
+        if (heldDraft?.sealed != null) heldDraft = null
     }
 
     private fun encode(draft: Draft, session: Session): ByteArray =

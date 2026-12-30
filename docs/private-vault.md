@@ -16,7 +16,8 @@ Everything that matters for security is native, in
 | `SqliteVaultStorage` | `vault.db` in `noBackupFilesDir`: ciphertext, random ids and revision numbers |
 | `VaultBackup` | The `.cliplyvault` file |
 | `VaultBiometrics` | The optional Keystore key and Android's prompt |
-| `VaultClipboard` | Copies marked as sensitive, and cleared only while they are still ours |
+| `VaultClipboard` | Copies marked as sensitive, and what Android says about them later |
+| `ClipTracker` | When a copy may be cleared, and what may be said about it. Plain Kotlin, tested on the JVM |
 | `VaultScreen` | Screenshot and Recents protection, and the native cover |
 | `VaultBridge` | The channel, the activity's life, and file pickers |
 
@@ -46,8 +47,11 @@ everything again.
 - An unfinished item is encrypted the moment it changes, while the vault is still open, and only
   its ciphertext waits to be written. So it survives locking right after the last key, and nothing
   is accepted from an expired session. Text the keyboard hasn't handed over yet can't be kept.
-- Only say that the clipboard was cleared after looking again. If Android refuses to show it, say
-  that the copy may still be there.
+- A discard is accepted even just after locking, because removing a draft needs no key. Answer a
+  save or a discard only when it is on disk, and never let a later one hide that it failed.
+- Look at the clipboard before every attempt to clear it, including retries, and say that it was
+  cleared only after looking again. If Android refuses to show it, say that the copy may still be
+  there and keep following it. Three tries each time Cliply comes to the front, no wakeups.
 - A wrong password, damage and a newer format are three different answers. Damage is reported and
   never repaired or deleted without the person's choice.
 - New vaults are built in `vault-next.db`, read back, and renamed into place.
@@ -68,8 +72,9 @@ black. Dart strings can't be erased from memory on demand. A change to stored da
 but putting back an older genuine copy of the file, the settings or a draft isn't.
 
 Android would let Cliply clear the clipboard from the background, but not look at it first. Cliply
-doesn't clear what it can't recognise as its own copy, so an expired copy stays until Cliply is in
-front again. Checking and clearing are also two steps, never one.
+doesn't clear what it can't recognise as its own copy, so an expired copy waits until Cliply is in
+front again, unless Android or another app replaces it first. Looking and clearing are two calls:
+something copied exactly between them would be cleared too.
 
 ## Tests
 
