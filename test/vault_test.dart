@@ -895,6 +895,9 @@ void main() {
       app.vault.problem = 'import';
       await app.tap('Move');
       expect(find.textContaining('hasn’t been changed'), findsOneWidget);
+      app.vault.problem = 'full';
+      await app.tap('Move');
+      expect(find.textContaining('the vault is full'), findsOneWidget);
       expect(app.saved, hasLength(3));
     });
 

@@ -41,12 +41,7 @@ class _MoveClipPageState extends State<MoveClipPage> {
     } on VaultFailure catch (e) {
       if (!mounted) return;
       setState(() => _busy = false);
-      showError(
-        context,
-        e.code == 'too_large'
-            ? 'This clip is too long for the vault. It hasn’t been changed.'
-            : '${e.message} Your clip hasn’t been changed.',
-      );
+      showError(context, '${e.message} Your clip hasn’t been changed.');
       return;
     }
     // Stored and checked. From here on, nothing can be lost.

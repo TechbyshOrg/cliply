@@ -265,6 +265,7 @@ class FakeVault {
         return add(type, fields);
       case 'import':
         if (problem == 'import') _fail('storage');
+        if (problem == 'full') _fail('too_large');
         add(VaultType.text, _fields(args['fields']));
         return null;
       case 'delete':
