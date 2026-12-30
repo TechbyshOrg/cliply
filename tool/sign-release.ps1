@@ -11,8 +11,10 @@ They are held in memory and handed to each Java signing tool through that one
 process's private environment. The keystore is used where it is and never copied.
 key.properties is not read.
 
-For a later release, update $Release below to the newly approved build. Files are kept
-beside the repository, in cliply-releases\<version>:
+The release to sign is the one in tool\approved-release.json. That file must be committed,
+so an approval always has an author, a date and a reviewable change. This script needs no
+change for a new version. build-unsigned.ps1 makes the unsigned files, kept beside the
+repository in cliply-releases\<version>:
 
   unsigned\  Cliply-<version>-<code>-UNSIGNED.aab
              Cliply-<version>-<code>-UNSIGNED-universal.apk
@@ -38,20 +40,21 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2
 
+$Repo = Split-Path -Parent $PSScriptRoot
+
 # The approved release. The build files do not record their commit, so the approved
 # checksums are what tie them to it.
-$Release = @{
-    Commit      = 'ecc720a1949ce603a9126aa397d1e02e2f6e9800'
-    Package     = 'com.techbysh.cliply'
-    Version     = '1.3.0'
-    VersionCode = '6'
-    ApkSha256   = '4de6d13e9ee36c7fd169212406fe9ebb151aadf9dad6bfde545474241a6df6c6'
-    AabSha256   = 'cd8f6098356be2d776749791a3aada5a0cf1f5ee07f368dfcbd5c57f2989b11b'
+$Record = Join-Path $PSScriptRoot 'approved-release.json'
+$approved = Get-Content -LiteralPath $Record -Raw | ConvertFrom-Json
+$Release = @{ Package = 'com.techbysh.cliply' }
+foreach ($part in @('Commit', '^[0-9a-f]{40}$'), @('Version', '^\d+\.\d+\.\d+$'), @('VersionCode', '^\d+$'), @('ApkSha256', '^[0-9a-f]{64}$'), @('AabSha256', '^[0-9a-f]{64}$')) {
+    $value = $approved.PSObject.Properties[$part[0]]
+    if (-not $value -or [string]$value.Value -cnotmatch $part[1]) { throw "approved-release.json has no valid $($part[0])." }
+    $Release[$part[0]] = [string]$value.Value
 }
 # Upload certificate shown in Play Console. Public, not a secret.
 $UploadCertificate = '21D57870009F9F98899E70CBBDB104F9C1EF80AE321E7529B6A62C9BDB9FE1F0'
 
-$Repo = Split-Path -Parent $PSScriptRoot
 $Name = "Cliply-$($Release.Version)-$($Release.VersionCode)"
 if (-not $SigningDir)  { $SigningDir = Join-Path $Repo '.signing' }
 $ReleaseDir = Join-Path (Split-Path -Parent $Repo) "cliply-releases\$($Release.Version)"
@@ -259,6 +262,10 @@ try {
     }
     $tracked = (Invoke-Tool $git @('-C', $Repo, 'ls-files')).Out -split "`n" | Where-Object { $_ -match '(^|/)\.signing/|\.(jks|keystore|p12|pfx)$|(^|/)key\.properties$' }
     Assert (-not $tracked) 'Signing files are ignored by Git and not tracked' "Git tracks signing files: $($tracked -join ', ')"
+
+    $kept = Invoke-Tool $git @('-C', $Repo, 'ls-files', '--error-unmatch', $Record)
+    $changed = Invoke-Tool $git @('-C', $Repo, 'status', '--porcelain', '--', $Record)
+    Assert ($kept.Code -eq 0 -and $changed.Code -eq 0 -and -not $changed.Out.Trim()) 'The approval record is committed and unchanged' 'tool\approved-release.json is not committed, or was changed since. Commit the approval first.'
 
     $pubspec = Invoke-Tool $git @('-C', $Repo, 'show', "$($Release.Commit):pubspec.yaml")
     Assert ($pubspec.Code -eq 0 -and $pubspec.Out -match "(?m)^version: $([regex]::Escape("$($Release.Version)+$($Release.VersionCode)"))\s*$") "Source commit $($Release.Commit) has this version" 'The approved commit is missing or has another version.'

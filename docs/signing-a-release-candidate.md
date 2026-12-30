@@ -49,6 +49,26 @@ repository secrets that `release.yml` already uses: `ANDROID_KEYSTORE_BASE64`,
 Keep `debug-symbols` for every version you publish; crash reports can't be read
 without them. Then delete the artifact from the run page.
 
+## On your own computer instead
+
+This is how 1.3.0 was signed. Nothing secret leaves the computer, and the scripts need no
+change for a new version.
+
+1. After approval to raise the version, change `version` in `pubspec.yaml` and commit it.
+2. Build that commit, without any key:
+
+   ```
+   powershell -File tool\build-unsigned.ps1 -Commit <full commit>
+   ```
+
+   The files go to `cliply-releases\<version>\unsigned`, beside the repository. Test them.
+3. To approve exactly those files, copy their `approved-release.json` to `tool\` and commit it.
+4. Run `tool\sign-release.ps1 -CheckOnly`, then the same without `-CheckOnly`. It asks for the
+   passwords, and signs only files that match the committed approval.
+
+`build-unsigned.ps1 -Rehearsal 1.4.0+7 -OutputDir <folder>` tries the release build before the
+version is approved. Such a build has no approval record, so it can't be signed by mistake.
+
 ## Limits
 
 - The signing secrets belong to the whole repository, so anyone who can push a

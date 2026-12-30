@@ -50,6 +50,12 @@ jobs:
       - name: Test
         run: flutter test
 
+      # Before the signing key is on this machine.
+      - name: Test the vault's native code
+        run: |
+          flutter build apk --config-only
+          cd android && ./gradlew :app:testDebugUnitTest
+
       - name: Restore Keystore
         run: |
           echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > android/app/upload-keystore.jks
