@@ -263,7 +263,7 @@ void main() {
       final app = await start(tester, vault: (v) => v.problem = 'damaged');
       await app.open();
       expect(find.textContaining('isn’t about your password'), findsOneWidget);
-      expect(find.text('Restore from a vault backup'), findsOneWidget);
+      expect(find.text('Recover from a vault backup'), findsOneWidget);
       expect(app.vault.named('destroy'), isEmpty);
     });
   });
@@ -548,14 +548,21 @@ void main() {
       for (final (outcome, text) in [
         ('unknown', 'may still be there'),
         ('failed', 'is still there'),
+        ('none', 'No copy is waiting'),
+        ('replaced', 'already gone'),
         ('cleared', 'Clipboard cleared'),
       ]) {
         app.vault.clearOutcome = outcome;
+        if (find.text('Clear now').evaluate().isEmpty) {
+          await app.tapTooltip('Copy password');
+        }
         await app.tap('Clear now');
         expect(find.textContaining(text), findsOneWidget, reason: outcome);
         expect(
           find.text('Clear now'),
-          outcome == 'cleared' ? findsNothing : findsOneWidget,
+          outcome == 'unknown' || outcome == 'failed'
+              ? findsOneWidget
+              : findsNothing,
         );
         ScaffoldMessenger.of(
           tester.element(find.byType(Scaffold).last),
@@ -807,7 +814,7 @@ void main() {
       await app.tapTooltip('Vault settings');
       await app.see('Encrypted backup');
       await app.tap('Encrypted backup');
-      await app.tap('Restore from backup');
+      await app.tap('Add items from a backup');
       expect(find.textContaining('Unlock to continue'), findsOneWidget);
       await app.unlock();
       await app.enter(0, 'wrong');
@@ -829,7 +836,7 @@ void main() {
       final app = await start(tester, vault: (v) => v.backupPlan = plan);
       await app.open();
       await app.tap('Forgot password?');
-      await app.tap('Start again from a backup');
+      await app.tap('Recover from a vault backup');
       await app.enter(0, FakeVault.backupPassword);
       await app.tap('Open backup');
       expect(app.vault.items, hasLength(3));

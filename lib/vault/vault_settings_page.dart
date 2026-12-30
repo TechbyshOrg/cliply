@@ -63,13 +63,13 @@ class VaultSettingsPage extends StatelessWidget {
       selected: vault.settings.clear,
       options: const [15, 30, 60, 0],
       note:
-          'Cliply clears only its own copy, never something you copied since. '
-          'Android lets it check that only while Cliply is open, so if you’re '
-          'in another app when the time is up, the copy stays until you come '
-          'back.\n\n'
+          'When the time is up, Cliply checks whether the clipboard still '
+          'holds its copy, and clears it if so. Android allows that check only '
+          'while Cliply is open, so clearing can be late, and it isn’t '
+          'guaranteed. With Never, Cliply doesn’t try.\n\n'
           'Android 13 and later usually clears the clipboard after about an '
-          'hour. Some keyboards keep their own history, which Cliply can’t '
-          'clear.',
+          'hour. Your keyboard or another app may keep its own history, which '
+          'Cliply can’t clear.',
     );
     if (seconds != null && context.mounted) {
       await _change(context, vault.settings.copyWith(clear: seconds));
@@ -149,7 +149,8 @@ class VaultSettingsPage extends StatelessWidget {
             subtitle: Text(
               settings.clear == 0
                   ? 'Never'
-                  : '${_span(settings.clear)}, or when you come back to Cliply',
+                  : 'After ${_span(settings.clear)}, or when you come back to '
+                        'Cliply',
             ),
             onTap: () => _chooseClear(context),
           ),
@@ -192,7 +193,7 @@ class VaultSettingsPage extends StatelessWidget {
             iconColor: error,
             textColor: error,
             title: const Text('Delete vault'),
-            subtitle: const Text('Removes every item from this phone'),
+            subtitle: const Text('Removes every item from this phone for good'),
             onTap: () => pushVaultPage(context, DeleteVaultPage(vault)),
           ),
         ],

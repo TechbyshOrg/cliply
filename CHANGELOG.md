@@ -5,8 +5,8 @@
 ### Added
 - Private Vault: an encrypted place for logins, Wi-Fi details and private text,
   opened with a master password and, if you like, your fingerprint or face.
-- Password generator, private search, and copying that clears itself while Cliply
-  is open.
+- Password generator, private search, and a timer after which Cliply tries to clear
+  a copied secret. Android allows that only while Cliply is open.
 - Encrypted vault backup and restore, separate from the clip export.
 - Move a clip into the vault, and a warning before saving copied text that another
   app marked as a secret.

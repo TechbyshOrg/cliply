@@ -17,8 +17,8 @@ class BackupPage extends StatelessWidget {
       title: 'Encrypted backup',
       children: [
         const LeadText(
-          'A backup file is the only way to get your vault back if this phone '
-          'is lost, reset or broken.',
+          'A backup file is the only way to get your items back if this phone '
+          'is lost or reset, or if you forget your master password.',
         ),
         GroupCard(
           children: [
@@ -40,9 +40,9 @@ class BackupPage extends StatelessWidget {
           children: [
             ListTile(
               leading: const Icon(Icons.file_download_outlined),
-              title: const Text('Restore from backup'),
+              title: const Text('Add items from a backup'),
               subtitle: const Text(
-                'Adds items. Nothing here is replaced or removed.',
+                'Adds what’s missing. Nothing here is replaced or removed.',
               ),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: () => vault.pickBackup(RestoreMode.merge),
@@ -51,6 +51,8 @@ class BackupPage extends StatelessWidget {
         ),
         const SizedBox(height: Space.xs),
         Text(
+          'A backup holds your saved items. Unfinished forms and vault settings '
+          'are left out.\n\n'
           'Keep the file somewhere other than this phone, and keep its password '
           'somewhere else again. Without the password, no one can open the '
           'file, including us.',
@@ -387,9 +389,9 @@ class _ReplacePageState extends State<_ReplacePage> {
           ),
           if (_replaces) ...[
             const NoteBox(
-              'The vault on this phone will be deleted and replaced by this '
-              'backup. Anything in it that isn’t in the backup will be lost. '
-              'Your normal clips stay.',
+              'The vault on this phone will be deleted, with its unfinished '
+              'forms and settings, and replaced by this backup. Items that '
+              'aren’t in the backup will be lost. Your normal clips stay.',
               icon: Icons.warning_amber_rounded,
               warning: true,
             ),

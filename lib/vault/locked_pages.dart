@@ -150,8 +150,8 @@ class _LockedPageState extends State<LockedPage> {
               ? const SizedBox.shrink()
               : NoteBox(
                   'Paste it now. After ${clip.total.inSeconds} seconds Cliply '
-                  'clears it if this app is open, or else when you come back, '
-                  'and only if you haven’t copied something else.',
+                  'tries to clear its copy if this app is open, or else when '
+                  'you come back.',
                   icon: Icons.timer_outlined,
                 ),
         ),
@@ -218,25 +218,26 @@ class ForgotPage extends StatelessWidget {
     title: 'Forgot password',
     children: [
       const LeadText(
-        'Cliply can’t see or reset your master password. Here is what you can '
-        'still do.',
+        'Cliply can’t see or reset your master password. If you can’t remember '
+        'it, a vault backup is the only way to keep your items.',
       ),
       if (vault.status.canUseBiometrics)
         NoteBox(
           'Your ${vault.status.biometricKind} still '
           '${vault.status.biometricKind == 'fingerprint' ? 'opens' : 'open'} '
-          'the vault for now. Use it to look up what you need before starting '
-          'again. It can’t set a new password.',
+          'the vault until Cliply next asks for the password. Use that time to '
+          'look up what you need. It can’t set a new password or make a '
+          'backup.',
           icon: Icons.fingerprint_rounded,
         ),
       GroupCard(
         children: [
           ListTile(
             leading: const Icon(Icons.file_download_outlined),
-            title: const Text('Start again from a backup'),
+            title: const Text('Recover from a vault backup'),
             subtitle: const Text(
-              'Opens a vault backup with its own password. This vault is only '
-              'replaced once the backup has been checked and you confirm.',
+              'Replaces this vault with the items in a backup file. You need '
+              'the file’s own password, and nothing changes until you confirm.',
             ),
             trailing: const Icon(Icons.chevron_right_rounded),
             onTap: () => vault.pickBackup(RestoreMode.replace),
@@ -250,7 +251,9 @@ class ForgotPage extends StatelessWidget {
             iconColor: Theme.of(context).colorScheme.error,
             textColor: Theme.of(context).colorScheme.error,
             title: const Text('Delete the vault'),
-            subtitle: const Text('Start empty. The items can’t be recovered.'),
+            subtitle: const Text(
+              'Removes every item for good, so you can start empty.',
+            ),
             trailing: const Icon(Icons.chevron_right_rounded),
             onTap: () => pushVaultPage(context, DeleteVaultPage(vault)),
           ),
@@ -328,8 +331,9 @@ class _DeleteVaultPageState extends State<DeleteVaultPage> {
         ),
         const SizedBox(height: Space.s),
         const LeadText(
-          'Everything in the vault is removed from this phone and can’t be '
-          'recovered without a vault backup. Your normal clips stay.',
+          'Every item, unfinished form and vault setting is removed from this '
+          'phone for good. Only a vault backup can bring items back. Your '
+          'normal clips and saved backup files stay.',
         ),
         NoteBox(
           !open
@@ -404,7 +408,7 @@ class BrokenPage extends StatelessWidget {
         if (code == 'damaged') ...[
           OutlinedButton(
             onPressed: () => vault.pickBackup(RestoreMode.replace),
-            child: const Text('Restore from a vault backup'),
+            child: const Text('Recover from a vault backup'),
           ),
           const SizedBox(height: Space.s),
           TextButton(

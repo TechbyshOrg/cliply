@@ -55,8 +55,8 @@ class IntroPage extends StatelessWidget {
       const PointTile(
         Icons.info_outline_rounded,
         'No one can reset it for you',
-        'If you forget the password or lose this phone without a vault backup, '
-            'the items are gone for good.',
+        'Fingerprint or face unlock can’t either. If you forget the password '
+            'or lose this phone, only a vault backup can bring your items back.',
       ),
     ],
   );
