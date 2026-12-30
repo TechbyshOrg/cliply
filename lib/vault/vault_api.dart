@@ -40,6 +40,10 @@ class VaultEntry {
   final String website;
   final Set<VaultField> present;
 
+  /// What search looks at. A search word never contains the line break, so it
+  /// can't match across two fields. In memory only, like the entry itself.
+  late final String searchText = '$title\n$detail\n$website'.toLowerCase();
+
   /// What the list's copy button copies: the main secret, or failing that the
   /// username.
   VaultField? get mainField => switch (type) {

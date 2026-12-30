@@ -47,21 +47,26 @@ class _VaultListPageState extends State<VaultListPage> {
     super.dispose();
   }
 
+  // The last search, so that moving the cursor, opening the keyboard or copying
+  // doesn't search a large vault again.
+  List<VaultEntry>? _searched;
+  String _query = '';
+  List<VaultEntry> _found = const [];
+
   /// Titles, usernames, networks and websites, in memory only.
   List<VaultEntry> _results() {
-    final words = _search.text.toLowerCase().split(RegExp(r'\s+'))
-      ..removeWhere((word) => word.isEmpty);
-    return [
-      for (final entry in _vault.entries)
-        if (words.every(
-          (word) => [
-            entry.title,
-            entry.detail,
-            entry.website,
-          ].any((text) => text.toLowerCase().contains(word)),
-        ))
-          entry,
-    ];
+    final entries = _vault.entries;
+    final query = _search.text.trim().toLowerCase();
+    if (identical(entries, _searched) && query == _query) return _found;
+    final words = query.split(RegExp(r'\s+'));
+    _searched = entries;
+    _query = query;
+    return _found = query.isEmpty
+        ? entries
+        : [
+            for (final entry in entries)
+              if (words.every(entry.searchText.contains)) entry,
+          ];
   }
 
   Future<void> _copy(VaultEntry entry, VaultField field) async {
