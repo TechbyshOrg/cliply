@@ -54,7 +54,8 @@ $sdk = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, "$env:LOCALAPPDATA\Android\Sd
 if (-not $sdk) { throw 'Android build-tools were not found. Set ANDROID_HOME.' }
 $tools = Get-ChildItem "$sdk\build-tools" -Directory | Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' } | Sort-Object { [version]$_.Name } | Select-Object -Last 1
 
-$work = Join-Path ([IO.Path]::GetTempPath()) "cliply-build-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$work = Join-Path ([IO.Path]::GetTempPath()) "cliply-build-$($Commit.Substring(0, 8))"
+if (Test-Path -LiteralPath $work) { throw "A copy from an earlier build is in the way: $work" }
 $place = Get-Location
 $done = $false
 try {
