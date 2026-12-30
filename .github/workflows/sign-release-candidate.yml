@@ -81,6 +81,13 @@ jobs:
             echo "- Commit: \`$COMMIT\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # The runner's own Java is newer than Gradle supports.
+      - name: Set up Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Set up Flutter
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
