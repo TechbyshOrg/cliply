@@ -196,7 +196,11 @@ abstract final class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           minimumSize: const Size(64, 48),
-          padding: const EdgeInsets.symmetric(horizontal: Space.l),
+          // The height only matters when large text needs a second line.
+          padding: const EdgeInsets.symmetric(
+            horizontal: Space.l,
+            vertical: 10,
+          ),
           textStyle: text.labelLarge,
           shape: control,
         ),
@@ -204,7 +208,10 @@ abstract final class AppTheme {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(64, 48),
-          padding: const EdgeInsets.symmetric(horizontal: Space.l),
+          padding: const EdgeInsets.symmetric(
+            horizontal: Space.l,
+            vertical: 10,
+          ),
           foregroundColor: scheme.onSurface,
           iconColor: scheme.onSurfaceVariant,
           textStyle: text.labelLarge,

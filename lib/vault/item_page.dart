@@ -107,6 +107,15 @@ class _VaultItemPageState extends State<VaultItemPage> {
               children: [
                 if (_error != null)
                   NoteBox(_error!, icon: Icons.warning_amber_rounded),
+                // The bar above has room for a short title only.
+                if (_entry.title.length > 24)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: Space.m),
+                    child: Text(
+                      _entry.title,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ),
                 GroupCard(
                   children: [
                     for (final field in order)
@@ -164,6 +173,7 @@ class _VaultItemPageState extends State<VaultItemPage> {
                   label: Text(
                     'Copy ${fieldLabel(main, _entry.type).toLowerCase()} and '
                     'lock',
+                    textAlign: TextAlign.center,
                   ),
                 ),
               ),
@@ -317,6 +327,9 @@ class _SecretRowState extends State<SecretRow> {
         child: ExcludeSemantics(
           child: Text(
             value ?? '••••••••••',
+            // Hidden, it is always one line, however large the text.
+            maxLines: value == null ? 1 : null,
+            overflow: value == null ? TextOverflow.clip : null,
             style: value == null || widget.field == VaultField.note
                 ? theme.textTheme.bodyLarge
                 : AppTheme.mono.copyWith(

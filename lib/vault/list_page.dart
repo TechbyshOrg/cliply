@@ -270,11 +270,7 @@ class _VaultListPageState extends State<VaultListPage> {
                       ),
                     ),
                     const SizedBox(width: Space.s),
-                    OutlinedButton.icon(
-                      onPressed: () => guardVault(context, _vault.api.lock),
-                      icon: const Icon(Icons.lock_outline_rounded, size: 20),
-                      label: const Text('Lock'),
-                    ),
+                    _lockButton(context),
                   ],
                 ),
               ),
@@ -284,6 +280,22 @@ class _VaultListPageState extends State<VaultListPage> {
       );
     },
   );
+
+  /// Only an icon with large text, like Paste on the home page.
+  Widget _lockButton(BuildContext context) {
+    void lock() => guardVault(context, _vault.api.lock);
+    const icon = Icon(Icons.lock_outline_rounded, size: 20);
+    return MediaQuery.textScalerOf(context).scale(14) <= 14 * 1.3
+        ? OutlinedButton.icon(
+            onPressed: lock,
+            icon: icon,
+            label: const Text('Lock'),
+          )
+        : Tooltip(
+            message: 'Lock',
+            child: OutlinedButton(onPressed: lock, child: icon),
+          );
+  }
 
   Widget _searchField() => VaultSearchField(controller: _search);
 

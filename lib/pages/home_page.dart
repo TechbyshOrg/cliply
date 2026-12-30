@@ -39,6 +39,36 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
+/// Leaves the logo to stand alone when large text doesn't fit beside the
+/// actions, instead of cutting the name off.
+class _AppName extends StatelessWidget {
+  const _AppName();
+
+  @override
+  Widget build(BuildContext context) {
+    const name = 'Cliply';
+    const gap = 10.0;
+    final style = Theme.of(context).textTheme.titleLarge;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          text: TextSpan(text: name, style: style),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout();
+        final fits = painter.width + gap <= constraints.maxWidth;
+        painter.dispose();
+        return fits
+            ? Padding(
+                padding: const EdgeInsets.only(left: gap),
+                child: Text(name, style: style, softWrap: false),
+              )
+            : Semantics(label: name, child: const SizedBox(height: 24));
+      },
+    );
+  }
+}
+
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final TextEditingController _search = TextEditingController();
   final ValueNotifier<Object?> _openCard = ValueNotifier(null);
@@ -375,14 +405,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           mainAxisSize: MainAxisSize.min,
           children: [
             const CliplyLogo(height: 24),
-            const SizedBox(width: 10),
-            Flexible(
-              child: Text(
-                'Cliply',
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-            ),
+            const Flexible(child: _AppName()),
           ],
         ),
         actions: [

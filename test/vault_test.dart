@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:cliply/vault/vault_api.dart';
@@ -489,7 +490,6 @@ void main() {
       await app.tap(find.text('Private text').last);
       await app.enter(0, 'Alarm panel');
       await app.enter(1, 'code 4471');
-      await tester.pump(const Duration(milliseconds: 400));
       await app.vault.leaveApp();
       expect(find.text('Alarm panel'), findsNothing);
       expect(app.drafts.draft, isNull); // Never the normal draft.
@@ -500,6 +500,75 @@ void main() {
       await app.tap('Discard');
       expect(app.vault.draft, isNull);
       expect(app.showsVault, isTrue);
+    });
+
+    testWidgets(
+      'every change reaches the vault at once, and nothing after Save',
+      (tester) async {
+        final app = await start(tester, open: true);
+        await app.tap('New item');
+        await app.tap(find.text('Private text').last);
+        final field = find.byType(EditableText).hitTestable();
+        await tester.enterText(field.at(0), 'Alarm panel');
+        await tester.enterText(field.at(1), 'code 4471');
+        // No time passes here: Home may be next.
+        expect(app.vault.draft!['fields'], {
+          'title': utf8.encode('Alarm panel'),
+          'text': utf8.encode('code 4471'),
+        });
+        await tester.enterText(field.at(1), 'code 4472');
+        await app.tap('Save');
+        expect(app.vault.items.values.last.$2['text'], 'code 4472');
+        await tester.pump(const Duration(seconds: 1));
+        expect(app.vault.draft, isNull);
+        expect(app.vault.calls.last.method, isNot('saveDraft'));
+      },
+    );
+
+    testWidgets('says so when unsaved changes can’t be kept', (tester) async {
+      final app = await start(tester, open: true);
+      app.vault.saveDraftFails = true;
+      await app.tap('New item');
+      await app.tap(find.text('Private text').last);
+      await app.enter(0, 'Alarm panel');
+      expect(find.textContaining('couldn’t be kept'), findsOneWidget);
+      app.vault.saveDraftFails = false;
+      await app.enter(0, 'Alarm panel 2');
+      expect(find.textContaining('couldn’t be kept'), findsNothing);
+      expect(app.vault.draft, isNotNull);
+    });
+
+    testWidgets('never says that the clipboard was cleared when it wasn’t', (
+      tester,
+    ) async {
+      final app = await start(tester, open: true);
+      await app.tap('Harbor Mail');
+      await app.tapTooltip('Copy password');
+      for (final (outcome, text) in [
+        ('unknown', 'may still be there'),
+        ('failed', 'is still there'),
+        ('cleared', 'Clipboard cleared'),
+      ]) {
+        app.vault.clearOutcome = outcome;
+        await app.tap('Clear now');
+        expect(find.textContaining(text), findsOneWidget, reason: outcome);
+        expect(
+          find.text('Clear now'),
+          outcome == 'cleared' ? findsNothing : findsOneWidget,
+        );
+        ScaffoldMessenger.of(
+          tester.element(find.byType(Scaffold).last),
+        ).clearSnackBars();
+        await tester.pumpAndSettle();
+      }
+      await app.tapTooltip('Copy password');
+      // The strip counts with a real clock, so the time is set from outside.
+      await app.vault.send('clip', {'left': -1000, 'total': 30000});
+      await tester.pump();
+      expect(find.text('Clearing the clipboard…'), findsOneWidget);
+      await app.vault.send('clip', {'left': -4000, 'total': 30000});
+      await tester.pump();
+      expect(find.textContaining('Not cleared'), findsOneWidget);
     });
 
     testWidgets('a draft that can’t be removed is not said to be discarded', (
@@ -892,6 +961,65 @@ void main() {
   });
 
   group('layout', () {
+    testWidgets('large text never cuts the app name or the row of dots', (
+      tester,
+    ) async {
+      // The test font is about twice as wide as the real one.
+      tester.view.physicalSize = const Size(480, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final app = await start(tester, clips: true);
+      expect(find.text('Cliply'), findsOneWidget);
+      tester.view.physicalSize = const Size(320, 640);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      await tester.pumpAndSettle();
+      expect(find.text('Cliply'), findsNothing); // The logo stands alone.
+      expect(find.bySemanticsLabel('Cliply'), findsWidgets);
+
+      await app.open();
+      await app.unlockScrolled();
+      expect(find.byTooltip('Lock'), findsOneWidget);
+      await app.see('Harbor Mail');
+      await app.tap('Harbor Mail');
+      final size = tester.getSize(find.text(dots).first);
+      expect(size.height, lessThan(60));
+    });
+
+    testWidgets('a long title can be read in full on its page', (tester) async {
+      const title = 'പഴയ ഓഫീസിലെ അലമാരയുടെ താക്കോൽ വെച്ച സ്ഥലം, second floor';
+      final app = await start(
+        tester,
+        open: true,
+        vault: (vault) =>
+            vault.add(VaultType.text, {'title': title, 'text': 'x'}),
+      );
+      await app.see(title);
+      await app.tap(title);
+      expect(
+        find.text(title),
+        findsNWidgets(2),
+      ); // Shortened above, whole here.
+    });
+
+    testWidgets(
+      'the password stays in view beside a keyboard on a small screen',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 568);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final app = await start(tester);
+        await app.open();
+        expect(find.text('Forgot password?'), findsOneWidget);
+        tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+        await tester.pumpAndSettle();
+        expect(find.text('Forgot password?'), findsNothing);
+        tester.view.viewInsets = FakeViewPadding.zero;
+        await tester.pumpAndSettle();
+        expect(find.text('Forgot password?'), findsOneWidget);
+      },
+    );
+
     for (final (name, size, scale) in [
       ('small phone', const Size(320, 568), 1.0),
       ('small phone, 200% text', const Size(320, 640), 2.0),
