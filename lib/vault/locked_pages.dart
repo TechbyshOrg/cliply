@@ -115,28 +115,20 @@ class _LockedPageState extends State<LockedPage> {
     final wait = _waitUntil?.difference(DateTime.now());
     final seconds = wait == null ? 0 : wait.inSeconds + 1;
     final kind = status.biometricKind;
-    // Beside the keyboard on a small screen, the password needs the room.
-    final cramped =
-        MediaQuery.viewInsetsOf(context).bottom > 0 &&
-        MediaQuery.sizeOf(context).height -
-                MediaQuery.viewInsetsOf(context).bottom <
-            400;
     return VaultPage(
       title: 'Private Vault',
       onBack: _vault.close,
-      padding: EdgeInsets.fromLTRB(24, cramped ? Space.s : 40, 24, 24),
-      footer: cramped
-          ? null
-          : Row(
-              children: [
-                Expanded(
-                  child: TextButton(
-                    onPressed: () => pushVaultPage(context, ForgotPage(_vault)),
-                    child: const Text('Forgot password?'),
-                  ),
-                ),
-              ],
+      padding: const EdgeInsets.fromLTRB(24, 40, 24, 24),
+      footer: Row(
+        children: [
+          Expanded(
+            child: TextButton(
+              onPressed: () => pushVaultPage(context, ForgotPage(_vault)),
+              child: const Text('Forgot password?'),
             ),
+          ),
+        ],
+      ),
       children: [
         const PageHeading(Icons.lock_rounded, 'Vault is locked'),
         LeadText(

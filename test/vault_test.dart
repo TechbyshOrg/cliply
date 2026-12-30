@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:cliply/vault/vault_api.dart';
+import 'package:cliply/widgets/bottom_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1010,13 +1011,22 @@ void main() {
         addTearDown(tester.view.reset);
         final app = await start(tester);
         await app.open();
-        expect(find.text('Forgot password?'), findsOneWidget);
+        final fixed = find.descendant(
+          of: find.byType(BottomBar),
+          matching: find.text('Forgot password?'),
+        );
+        expect(fixed, findsOneWidget);
         tester.view.viewInsets = const FakeViewPadding(bottom: 260);
         await tester.pumpAndSettle();
-        expect(find.text('Forgot password?'), findsNothing);
+        expect(fixed, findsNothing);
+        final label = tester.getRect(find.text('Master password'));
+        final field = tester.getRect(find.byType(TextField));
+        expect(label.top, greaterThanOrEqualTo(56)); // Below the top bar.
+        expect(field.bottom, lessThanOrEqualTo(568 - 260));
+        await app.see('Forgot password?'); // Still there, after the fields.
         tester.view.viewInsets = FakeViewPadding.zero;
         await tester.pumpAndSettle();
-        expect(find.text('Forgot password?'), findsOneWidget);
+        expect(fixed, findsOneWidget);
       },
     );
 

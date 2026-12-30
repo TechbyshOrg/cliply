@@ -55,41 +55,59 @@ class VaultPage extends StatelessWidget {
   final EdgeInsets padding;
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !busy,
-    child: Scaffold(
-      appBar: AppBar(
-        leading: onBack == null ? null : BackButton(onPressed: onBack),
-        title: Text(title),
-        actions: actions,
-      ),
-      body: SafeArea(
-        bottom: footer == null,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: Space.readable),
-            child: AutofillGroup(
-              // Password managers may fill a password in, but aren't asked to
-              // save one.
-              onDisposeAction: AutofillContextAction.cancel,
-              child: ListView(padding: padding, children: children),
+  Widget build(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    // Beside the keyboard on a small screen, what is typed needs the room. The
+    // actions then follow the fields instead of covering them.
+    final cramped =
+        keyboard > 0 && MediaQuery.sizeOf(context).height - keyboard < 400;
+    final footer = cramped ? null : this.footer;
+    return PopScope(
+      canPop: !busy,
+      child: Scaffold(
+        appBar: AppBar(
+          leading: onBack == null ? null : BackButton(onPressed: onBack),
+          title: Text(title),
+          actions: actions,
+        ),
+        body: SafeArea(
+          bottom: footer == null,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: Space.readable),
+              child: AutofillGroup(
+                // Password managers may fill a password in, but aren't asked to
+                // save one.
+                onDisposeAction: AutofillContextAction.cancel,
+                child: ListView(
+                  padding: cramped ? padding.copyWith(top: Space.xs) : padding,
+                  children: [
+                    ...children,
+                    if (cramped && this.footer != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: Space.l),
+                        child: this.footer,
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
-      ),
-      bottomNavigationBar: footer == null
-          ? null
-          : BottomBar(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: Space.l,
-                  vertical: Space.s,
+        bottomNavigationBar: footer == null
+            ? null
+            : BottomBar(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: Space.l,
+                    vertical: Space.s,
+                  ),
+                  child: footer,
                 ),
-                child: footer,
               ),
-            ),
-    ),
-  );
+      ),
+    );
+  }
 }
 
 class LeadText extends StatelessWidget {
@@ -363,6 +381,13 @@ class _VaultTextFieldState extends State<VaultTextField> {
                 controller: widget.controller,
                 focusNode: widget.focusNode,
                 autofocus: widget.autofocus,
+                // Brings the label above into view as well.
+                scrollPadding: EdgeInsets.fromLTRB(
+                  20,
+                  12 + MediaQuery.textScalerOf(context).scale(20),
+                  20,
+                  20,
+                ),
                 enabled: widget.enabled,
                 obscureText: hidden,
                 maxLines: widget.lines,
@@ -904,9 +929,10 @@ class _ClipStripState extends State<ClipStrip> {
                         ? 'Clearing the clipboard…'
                         : 'Not cleared: your copy may still be there',
                     // Read once, not every second.
-                    semanticsLabel:
-                        'The copy is cleared after ${clip.total.inSeconds} '
-                        'seconds while Cliply is open',
+                    semanticsLabel: left > -_grace
+                        ? 'The copy is cleared after ${clip.total.inSeconds} '
+                              'seconds while Cliply is open'
+                        : null,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onPrimaryContainer,
                     ),
