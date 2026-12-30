@@ -57,6 +57,8 @@ class FakeVault {
   /// Makes a password change wait, as real encryption does.
   Completer<void>? changing;
   bool dropDraftFails = false;
+  bool saveDraftFails = false;
+  String clearOutcome = 'cleared';
 
   Iterable<MethodCall> named(String method) =>
       calls.where((call) => call.method == method);
@@ -269,6 +271,7 @@ class FakeVault {
         items.remove(args['id']);
         return null;
       case 'saveDraft':
+        if (saveDraftFails) _fail('storage');
         draft = {
           'id': args['id'],
           'type': args['type'],
@@ -293,9 +296,11 @@ class FakeVault {
         }
         return locks;
       case 'clearClip':
-        copied = null;
-        await send('clip');
-        return true;
+        if (clearOutcome == 'cleared') copied = null;
+        if (clearOutcome == 'cleared' || clearOutcome == 'replaced') {
+          await send('clip');
+        }
+        return clearOutcome;
       case 'generate':
         return utf8.encode('mV7-tqRe-94xk-Lup2aa'.substring(0, 20));
       case 'settings':

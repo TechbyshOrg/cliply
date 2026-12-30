@@ -6,6 +6,7 @@ import 'package:cliply/vault/vault_controller.dart';
 import 'package:cliply/vault/vault_widgets.dart';
 import 'package:cliply/widgets/feedback.dart';
 import 'package:cliply/widgets/option_sheet.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -62,7 +63,10 @@ class _ItemEditorPageState extends State<ItemEditorPage> {
   late final String? _id = widget.entry?.id ?? widget.draft?.id;
   String _securityValue = '';
   VaultFields _saved = const {};
-  Timer? _draftTimer;
+
+  /// What the vault holds as the draft, or null if there is none.
+  VaultFields? _kept;
+  bool _draftFailed = false;
   bool _ready = false;
   bool _busy = false;
   bool _done = false;
@@ -78,7 +82,6 @@ class _ItemEditorPageState extends State<ItemEditorPage> {
 
   @override
   void dispose() {
-    _draftTimer?.cancel();
     for (final controller in _fields.values) {
       controller.dispose();
     }
@@ -101,6 +104,7 @@ class _ItemEditorPageState extends State<ItemEditorPage> {
       if (text != null) values = {VaultField.text: text};
     }
     if (!mounted) return;
+    _kept = widget.draft?.fields;
     for (final MapEntry(:key, value: field) in _fields.entries) {
       field
         ..text = values[key] ?? ''
@@ -151,22 +155,32 @@ class _ItemEditorPageState extends State<ItemEditorPage> {
 
   void _onChanged() {
     setState(() => _error = null);
-    _draftTimer?.cancel();
-    _draftTimer = Timer(const Duration(milliseconds: 300), _saveDraft);
+    unawaited(_keepDraft());
   }
 
-  Future<void> _saveDraft() async {
+  /// Hands every change to the vault at once. Waiting for a pause in typing
+  /// would lose the last words when the vault locks right after them.
+  Future<void> _keepDraft() async {
     if (_done) return;
+    final next = _dirty ? _values : null;
+    if (mapEquals(next, _kept)) return; // Only the cursor moved.
+    _kept = next;
+    var failed = false;
     try {
-      if (_dirty) {
-        await _vault.api.saveDraft(
-          VaultDraft(id: _id, type: widget.type, fields: _values),
-        );
-      } else {
+      if (next == null) {
         await _vault.api.dropDraft();
+      } else {
+        await _vault.api.saveDraft(
+          VaultDraft(id: _id, type: widget.type, fields: next),
+        );
       }
-    } on VaultFailure {
-      // The page still has everything; only locking right now would lose it.
+    } on VaultFailure catch (e) {
+      // The page still has everything, and the next change tries again.
+      _kept = const {};
+      failed = e.code != 'locked';
+    }
+    if (mounted && failed != _draftFailed) {
+      setState(() => _draftFailed = failed);
     }
   }
 
@@ -177,7 +191,6 @@ class _ItemEditorPageState extends State<ItemEditorPage> {
       return;
     }
     setState(() => _busy = true);
-    _draftTimer?.cancel();
     _done = true;
     final values = _values;
     values[VaultField.title] = values[VaultField.title]!.trim();
@@ -192,7 +205,8 @@ class _ItemEditorPageState extends State<ItemEditorPage> {
       navigator.pop();
     } else {
       setState(() => _busy = _done = false);
-      unawaited(_saveDraft()); // What was typed just before Save, too.
+      _kept = const {}; // Saving may have removed it before it failed.
+      unawaited(_keepDraft());
     }
   }
 
@@ -214,7 +228,6 @@ class _ItemEditorPageState extends State<ItemEditorPage> {
   /// Closes only once the draft is gone, or it would come back later.
   Future<void> _discard() async {
     _done = true;
-    _draftTimer?.cancel();
     final done = await guardVault(context, _vault.dropDraft);
     if (!mounted) return;
     if (done) {
@@ -321,11 +334,18 @@ class _ItemEditorPageState extends State<ItemEditorPage> {
                       ),
                     ],
                   ),
-                Text(
-                  'If the vault locks before you save, your changes are kept '
-                  'encrypted and come back when you unlock it.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+                if (_draftFailed)
+                  const NoteBox(
+                    'Your unsaved changes couldn’t be kept, so leaving now '
+                    'would lose them. Free some storage, then save.',
+                    icon: Icons.warning_amber_rounded,
+                  )
+                else
+                  Text(
+                    'If the vault locks before you save, your changes are kept '
+                    'encrypted and come back when you unlock it.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
               ],
       ),
     );

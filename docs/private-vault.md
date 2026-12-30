@@ -43,6 +43,11 @@ everything again.
   Android's own signal that these are opening.
 - A decrypted backup waiting for a choice counts as an open vault: it closes when idle or on
   leaving.
+- An unfinished item is encrypted the moment it changes, while the vault is still open, and only
+  its ciphertext waits to be written. So it survives locking right after the last key, and nothing
+  is accepted from an expired session. Text the keyboard hasn't handed over yet can't be kept.
+- Only say that the clipboard was cleared after looking again. If Android refuses to show it, say
+  that the copy may still be there.
 - A wrong password, damage and a newer format are three different answers. Damage is reported and
   never repaired or deleted without the person's choice.
 - New vaults are built in `vault-next.db`, read back, and renamed into place.
@@ -60,7 +65,11 @@ An unlocked vault can't be protected from a phone whose system is compromised, f
 keyboard, or from an accessibility service the person has allowed. The keyboard is another app's
 window: a screen recording can show it and the keys being pressed, even though the vault stays
 black. Dart strings can't be erased from memory on demand. A change to stored data is detected,
-but putting back an older genuine copy of the file, the settings or a draft isn't. Android gives no way to check and clear the clipboard in a single step.
+but putting back an older genuine copy of the file, the settings or a draft isn't.
+
+Android would let Cliply clear the clipboard from the background, but not look at it first. Cliply
+doesn't clear what it can't recognise as its own copy, so an expired copy stays until Cliply is in
+front again. Checking and clearing are also two steps, never one.
 
 ## Tests
 

@@ -810,6 +810,9 @@ class _ClipStripState extends State<ClipStrip> {
   Timer? _timer;
   final Stopwatch _since = Stopwatch();
 
+  /// Clearing takes a moment. After this, it hasn't worked.
+  static const _grace = Duration(seconds: 3);
+
   @override
   void initState() {
     super.initState();
@@ -838,24 +841,26 @@ class _ClipStripState extends State<ClipStrip> {
   void _tick() {
     setState(() {});
     final clip = widget.vault.clip.value;
-    if (clip == null || _since.elapsed >= clip.left) _timer?.cancel();
+    if (clip == null || _since.elapsed >= clip.left + _grace) _timer?.cancel();
   }
 
   Future<void> _clear() async {
-    bool? cleared;
+    late final ClearOutcome outcome;
     final done = await guardVault(
       context,
-      () async => cleared = await widget.vault.api.clearClip(),
+      () async => outcome = await widget.vault.api.clearClip(),
     );
     if (!done || !mounted) return;
-    showMessage(
-      context,
-      cleared == null
-          ? 'Android didn’t let Cliply check the clipboard. Try again.'
-          : cleared!
-          ? 'Clipboard cleared'
-          : 'Something else was copied since, so it was left alone.',
-    );
+    showMessage(context, switch (outcome) {
+      ClearOutcome.cleared => 'Clipboard cleared',
+      ClearOutcome.replaced =>
+        'Your copy was already gone, so the clipboard was left alone.',
+      ClearOutcome.unknown =>
+        'Android didn’t let Cliply check the clipboard, so your copy may '
+            'still be there. Copy something else to replace it.',
+      ClearOutcome.failed =>
+        'Your copy is still there. Copy something else to replace it.',
+    });
   }
 
   @override
@@ -895,7 +900,9 @@ class _ClipStripState extends State<ClipStrip> {
                   child: Text(
                     seconds > 0
                         ? 'Clears in $seconds s while Cliply is open'
-                        : 'Clearing the clipboard…',
+                        : left > -_grace
+                        ? 'Clearing the clipboard…'
+                        : 'Not cleared: your copy may still be there',
                     // Read once, not every second.
                     semanticsLabel:
                         'The copy is cleared after ${clip.total.inSeconds} '

@@ -63,10 +63,10 @@ class VaultSettingsPage extends StatelessWidget {
       selected: vault.settings.clear,
       options: const [15, 30, 60, 0],
       note:
-          'Android only lets Cliply check the clipboard while Cliply is open. '
-          'If you’re in another app when the time is up, the copy stays until '
-          'you come back. Cliply clears it only if it’s still the text you '
-          'copied here.\n\n'
+          'Cliply clears only its own copy, never something you copied since. '
+          'Android lets it check that only while Cliply is open, so if you’re '
+          'in another app when the time is up, the copy stays until you come '
+          'back.\n\n'
           'Android 13 and later usually clears the clipboard after about an '
           'hour. Some keyboards keep their own history, which Cliply can’t '
           'clear.',

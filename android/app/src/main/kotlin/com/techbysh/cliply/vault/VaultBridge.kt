@@ -37,7 +37,7 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
     private val main = Handler(Looper.getMainLooper())
     private val screen = VaultScreen(activity)
     private val biometrics = VaultBiometrics(activity)
-    private val clip = lazy { VaultClipboard(activity.applicationContext, ::onClipChanged) }
+    private val clip = lazy { VaultClipboard(activity.applicationContext, { focusedSince }, ::onClipChanged) }
     private val worker = lazy { Executors.newSingleThreadExecutor() }
     private val storage = lazy { SqliteVaultStorage(activity.applicationContext) }
     private val passwords by lazy {
@@ -49,6 +49,7 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
     private var backup: ByteArray? = null
     private var disposed = false
     private var pausedByPrompt = false
+    private var focusedSince: Long? = null
 
     /**
      * From Android 12, Recents can show the running app itself, not a picture of it. The activity
@@ -106,6 +107,7 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
     }
 
     fun onFocusChanged(hasFocus: Boolean) {
+        focusedSince = if (hasFocus) SystemClock.elapsedRealtime() else null
         if (clip.isInitialized()) clip.value.onFocusChanged(hasFocus)
     }
 
@@ -196,7 +198,7 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
                 )
             }
             "clip" -> result.success(clipState())
-            "clearClip" -> result.success(clip.value.clearNow())
+            "clearClip" -> result.success(clip.value.clearNow().name.lowercase())
             "checkPassword" -> work(call, result) {
                 val verdict = passwords.check(call.bytes("password"))
                 mapOf("length" to verdict.length, "problem" to verdict.problem?.name?.lowercase(), "score" to verdict.score)
@@ -244,10 +246,11 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
             }
             "import" -> work(call, result) { engine.import(ticket, ItemType.TEXT, call.fields()) }
             "delete" -> work(call, result) { engine.delete(ticket, call.text("id")) }
-            "saveDraft" -> work(call, result) {
-                engine.saveDraft(ticket, VaultEngine.Draft(call.argument("id"), ItemType.named(call.text("type")), call.fields()))
+            // Taken and encrypted now, before the vault can lock. Only writing it has to wait its turn.
+            "saveDraft" -> keepDraft(result, ticket, call.arguments) {
+                VaultEngine.Draft(call.argument("id"), ItemType.named(call.text("type")), call.fields())
             }
-            "dropDraft" -> work(call, result) { engine.dropDraft(ticket) }
+            "dropDraft" -> keepDraft(result, ticket, null) { null }
             "draft" -> work(call, result, ticket) {
                 engine.draft(ticket)?.let { draft ->
                     mapOf(
@@ -375,6 +378,13 @@ class VaultBridge(private val activity: Activity, messenger: BinaryMessenger) {
         is OutOfMemoryError -> error("memory", null, null)
         is GeneralSecurityException -> error("biometrics", null, null)
         else -> error("storage", null, null)
+    }
+
+    private fun keepDraft(result: MethodChannel.Result, ticket: Long, secrets: Any?, draft: () -> VaultEngine.Draft?) {
+        val held = runCatching { engine.holdDraft(ticket, draft()) }
+        erase(secrets)
+        held.exceptionOrNull()?.let { return result.report(it) }
+        work(null, result) { engine.writeDraft() }
     }
 
     private fun copy(call: MethodCall, result: MethodChannel.Result, ticket: Long) {

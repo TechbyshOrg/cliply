@@ -18,6 +18,7 @@ class VaultEngine(
     private val backupKdf: KdfParams = KdfParams.BACKUP,
 ) {
     private class Session(val vaultId: ByteArray, val key: ByteArray) {
+        @Volatile
         var entries: Map<String, IndexEntry> = emptyMap()
 
         /** Rows that exist but can't be read. */
@@ -45,6 +46,9 @@ class VaultEngine(
         PASSWORD_SLOT(0), BIOMETRIC_SLOT(1), INDEX(2), ITEM(3), SETTINGS(4), DRAFT(5)
     }
 
+    /** A draft that is already encrypted, or null to remove it. [era] tells which vault key it needs. */
+    private class HeldDraft(val sealed: ByteArray?, val era: Int)
+
     private class Pending(val file: ByteArray) {
         var content: VaultBackup.Content? = null
 
@@ -71,6 +75,8 @@ class VaultEngine(
     private var session: Session? = null
     private var grant = -1L
     private var pending: Pending? = null
+    private var heldDraft: HeldDraft? = null
+    private var era = 0
 
     // Session
 
@@ -127,11 +133,14 @@ class VaultEngine(
         if (!isCurrent(ticket)) fail(VaultError.LOCKED)
     }
 
+    /** The open session and a copy of its key, which the caller erases. */
+    private fun current(ticket: Long): Pair<Session, ByteArray> = synchronized(monitor) {
+        if (ticket != epoch || remaining() == null) fail(VaultError.LOCKED)
+        (session ?: fail(VaultError.LOCKED)).let { it to it.key.copyOf() }
+    }
+
     private inline fun <T> open(ticket: Long, block: Scope.() -> T): T {
-        val (session, key) = synchronized(monitor) {
-            if (ticket != epoch || remaining() == null) fail(VaultError.LOCKED)
-            (session ?: fail(VaultError.LOCKED)).let { it to it.key.copyOf() }
-        }
+        val (session, key) = current(ticket)
         try {
             return Scope(ticket, session, key, storage.open()).block()
         } finally {
@@ -198,6 +207,7 @@ class VaultEngine(
             key.fill(0)
             throw e
         }
+        newEra()
         begin(ticket, fresh)
     }
 
@@ -557,8 +567,49 @@ class VaultEngine(
 
     // Unsaved edits, kept encrypted so that locking doesn't lose them
 
-    fun saveDraft(ticket: Long, draft: Draft) = open(ticket) {
-        val plain = Writer().run {
+    /**
+     * Accepts [draft], or its removal if null, while the vault is open. It is encrypted at once, so
+     * the vault can lock a moment later without losing it: only ciphertext waits for [writeDraft].
+     * Safe from any thread and never waits for a running operation.
+     */
+    fun holdDraft(ticket: Long, draft: Draft?) {
+        val (session, key) = current(ticket)
+        try {
+            val now = synchronized(monitor) { era }
+            val sealed = draft?.let {
+                val plain = encode(it, session)
+                try {
+                    VaultCrypto.seal(key, plain, aad(Kind.DRAFT, session.vaultId))
+                } finally {
+                    plain.fill(0)
+                }
+            }
+            synchronized(monitor) {
+                if (ticket != epoch) fail(VaultError.LOCKED)
+                heldDraft = HeldDraft(sealed, now)
+            }
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    /**
+     * Stores what [holdDraft] accepted last, also after locking. Runs in turn with everything else,
+     * so a draft can't return after the save or removal that followed it.
+     */
+    fun writeDraft() {
+        val held = synchronized(monitor) { heldDraft.also { heldDraft = null } } ?: return
+        if (held.era == synchronized(monitor) { era }) storage.open().putMeta(DRAFT, held.sealed)
+    }
+
+    /** The vault key changed or is gone, so nothing encrypted before may be written any more. */
+    private fun newEra() = synchronized(monitor) {
+        era++
+        heldDraft = null
+    }
+
+    private fun encode(draft: Draft, session: Session): ByteArray =
+        Writer().run {
             u8(DRAFT_VERSION)
             u8(if (draft.id == null) 0 else 1)
             draft.id?.let {
@@ -575,9 +626,6 @@ class VaultEngine(
             }
             finish()
         }
-        commit { db.putMeta(DRAFT, seal(Kind.DRAFT, plain)) }
-        plain.fill(0)
-    }
 
     fun draft(ticket: Long): Draft? = open(ticket) {
         val plain = db.meta(DRAFT)?.let { unseal(Kind.DRAFT, it) } ?: return null
@@ -613,8 +661,6 @@ class VaultEngine(
             plain.fill(0)
         }
     }
-
-    fun dropDraft(ticket: Long) = open(ticket) { commit { db.putMeta(DRAFT, null) } }
 
     // Settings and password
 
@@ -662,6 +708,7 @@ class VaultEngine(
                     db.putMeta(PASSWORD_SLOT, slot)
                     db.putMeta(BIOMETRIC_SLOT, null)
                 }
+                newEra()
                 synchronized(monitor) {
                     // If it locked just now, the change still stands and the vault stays locked.
                     if (ticket == epoch) fresh.copyInto(session.key)
@@ -791,6 +838,7 @@ class VaultEngine(
 
     fun destroy() {
         lock()
+        newEra()
         storage.destroy()
     }
 

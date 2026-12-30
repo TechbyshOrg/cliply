@@ -145,6 +145,19 @@ class RestorePlan {
   final int conflicts;
 }
 
+enum ClearOutcome {
+  cleared,
+
+  /// The copy was no longer there. Whatever is there now was left alone.
+  replaced,
+
+  /// Android didn't let Cliply look, so nothing was done.
+  unknown,
+
+  /// Cliply asked for it, but the copy is still there.
+  failed,
+}
+
 class ClipCountdown {
   const ClipCountdown(this.left, this.total);
   final Duration left;
@@ -345,9 +358,8 @@ class VaultApi {
     );
   }
 
-  /// False if something else was on the clipboard, which is then left alone.
-  /// Null if Android didn't let Cliply look.
-  Future<bool?> clearClip() => _call<bool>('clearClip');
+  Future<ClearOutcome> clearClip() async =>
+      ClearOutcome.values.byName((await _call<String>('clearClip'))!);
 
   Future<String> generate({
     required int length,

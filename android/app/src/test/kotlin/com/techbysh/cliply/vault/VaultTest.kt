@@ -117,6 +117,11 @@ class VaultTest {
     private fun VaultEngine.add(title: String, password: String = "Teal-Kite-Orbit-52") =
         save(ticket(), null, ItemType.LOGIN, login(title, password))
 
+    private fun VaultEngine.saveDraft(ticket: Long, draft: VaultEngine.Draft?) {
+        holdDraft(ticket, draft)
+        writeDraft()
+    }
+
     private fun VaultEngine.titles() = entries(ticket()).map { it.title }
     private fun VaultEngine.value(id: String, field: Field = Field.PASSWORD) = item(ticket(), id)[field]?.toString(Charsets.UTF_8)
 
@@ -585,8 +590,89 @@ class VaultTest {
         expect(VaultError.LOCKED) { engine.draft(engine.ticket()) }
         engine.unlock(engine.ticket(), PASSWORD.b())
         assertEquals(id, engine.draft(engine.ticket())!!.id)
-        engine.dropDraft(engine.ticket())
+        engine.saveDraft(engine.ticket(), null)
         assertNull(engine.draft(engine.ticket()))
+    }
+
+    private fun note(text: String) = VaultEngine.Draft(null, ItemType.TEXT, mapOf(Field.TEXT to text.b()))
+    private fun draftText() = engine.draft(engine.ticket())?.fields?.get(Field.TEXT)?.toString(Charsets.UTF_8)
+
+    @Test fun whatWasTypedJustBeforeLockingIsKept() {
+        created()
+        engine.saveDraft(engine.ticket(), note("alarm 44"))
+        engine.holdDraft(engine.ticket(), note("alarm 4471"))
+        engine.lock() // Home, before the worker had its turn.
+        engine.writeDraft()
+        assertFalse("alarm" in String(db.everything(), Charsets.ISO_8859_1))
+        engine.unlock(engine.ticket(), PASSWORD.b())
+        assertEquals("alarm 4471", draftText())
+    }
+
+    @Test fun draftsFromAnExpiredSessionAreRefused() {
+        created()
+        val old = engine.ticket()
+        engine.lock()
+        expect(VaultError.LOCKED) { engine.holdDraft(old, note("late")) }
+        engine.unlock(engine.ticket(), PASSWORD.b())
+        expect(VaultError.LOCKED) { engine.holdDraft(old, note("late")) }
+        expect(VaultError.LOCKED) { engine.holdDraft(old, null) }
+        engine.writeDraft()
+        assertNull(engine.draft(engine.ticket()))
+        clock.now += 61_000
+        expect(VaultError.LOCKED) { engine.holdDraft(engine.ticket(), note("after the time limit")) }
+    }
+
+    @Test fun savedOrDiscardedDraftsNeverComeBack() {
+        created()
+        // Typed, then saved: the write is still waiting when Save begins.
+        engine.holdDraft(engine.ticket(), note("typed"))
+        engine.writeDraft()
+        engine.save(engine.ticket(), null, ItemType.TEXT, mapOf(Field.TITLE to "T".b(), Field.TEXT to "typed".b()))
+        engine.writeDraft()
+        assertNull(engine.draft(engine.ticket()))
+        // Typed and discarded at once, then locked before either was written.
+        engine.saveDraft(engine.ticket(), note("first"))
+        engine.holdDraft(engine.ticket(), note("second"))
+        engine.holdDraft(engine.ticket(), null)
+        engine.lock()
+        engine.writeDraft()
+        engine.writeDraft()
+        engine.unlock(engine.ticket(), PASSWORD.b())
+        assertNull(engine.draft(engine.ticket()))
+    }
+
+    @Test fun aHeldDraftNeverOutlivesItsVaultKey() {
+        created()
+        engine.saveDraft(engine.ticket(), note("kept"))
+        engine.holdDraft(engine.ticket(), note("old key"))
+        engine.changePassword(engine.ticket(), PASSWORD.b(), OTHER.b())
+        engine.writeDraft()
+        assertEquals("kept", draftText())
+        engine.holdDraft(engine.ticket(), note("old vault"))
+        engine.destroy()
+        engine.writeDraft()
+        assertFalse(storage.exists())
+        engine.create(engine.ticket(), PASSWORD.b())
+        engine.writeDraft()
+        assertNull(engine.draft(engine.ticket()))
+    }
+
+    @Test fun aCopyIsFollowedAcrossARestartOfCliply() {
+        val note = ClipNote("ab12", 60_000, 1_060_000, 7, true)
+        fun later(now: Long, boot: Long = 7) = ClipNote.decode(note.encode(), now, boot)!!
+        later(1_010_000).run {
+            assertEquals("ab12", tag)
+            assertEquals(1_060_000L, expires) // 50 seconds are left.
+            assertEquals(60_000L, total)
+            assertTrue(seen)
+        }
+        assertEquals(1_060_000L, later(2_000_000).expires) // Long gone by.
+        // The phone was restarted, or the note makes no sense: expired, so it isn't kept longer.
+        assertEquals(5_000L, later(5_000, boot = 8).expires)
+        assertEquals(5_000L, later(5_000).expires)
+        assertEquals(9L, ClipNote.decode("ab12", 9, 7)!!.expires) // Written by an earlier preview.
+        assertFalse(ClipNote.decode("ab12", 9, 7)!!.seen)
+        assertNull(ClipNote.decode("", 9, 7))
     }
 
     @Test fun anOldDraftBecomesANewItemInsteadOfReplacingANewerOne() {
