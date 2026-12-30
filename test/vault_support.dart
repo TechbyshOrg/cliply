@@ -59,6 +59,7 @@ class FakeVault {
   bool dropDraftFails = false;
   bool saveDraftFails = false;
   String clearOutcome = 'cleared';
+  int _checks = 0;
 
   Iterable<MethodCall> named(String method) =>
       calls.where((call) => call.method == method);
@@ -240,7 +241,8 @@ class FakeVault {
           'rebuilt': rebuilt,
         };
       case 'check':
-        return damaged;
+        // In parts, as for a large vault.
+        return ++_checks % 3 == 0 ? damaged : null;
       case 'deleteDamaged':
         damaged = 0;
         return null;

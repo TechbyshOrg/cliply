@@ -252,8 +252,12 @@ class VaultController extends ChangeNotifier {
   Future<void> _check() async {
     final now = session;
     try {
-      final found = await api.check();
-      if (now != session || found == damaged) return;
+      int? found;
+      while (found == null) {
+        found = await api.check();
+        if (now != session) return;
+      }
+      if (found == damaged) return;
       damaged = found;
       notifyListeners();
     } on VaultFailure {

@@ -111,6 +111,10 @@ class VaultTest {
 
     private fun String.b() = toByteArray()
 
+    private fun checkAll(): Int {
+        while (true) engine.check(engine.ticket())?.let { return it }
+    }
+
     private fun login(title: String, password: String = "Teal-Kite-Orbit-52", user: String = "sam.rivera@example.com") =
         mapOf(Field.TITLE to title.b(), Field.USERNAME to user.b(), Field.PASSWORD to password.b(), Field.NOTE to "Recovery word: heron".b())
 
@@ -375,7 +379,7 @@ class VaultTest {
         db.items.remove(ids[1])
         relock()
         assertEquals(1, engine.damagedCount(engine.ticket())) // The missing row, seen at once.
-        assertEquals(2, engine.check(engine.ticket()))
+        assertEquals(2, checkAll())
         expect(VaultError.DAMAGED) { engine.item(engine.ticket(), ids[0]) }
         assertEquals("Teal-Kite-Orbit-52", engine.value(ids[2]))
         // Nothing that would lose the damaged rows for good happens by itself.
@@ -385,7 +389,19 @@ class VaultTest {
         engine.deleteDamaged(engine.ticket())
         relock()
         assertEquals(listOf("C"), engine.titles())
-        assertEquals(0, engine.check(engine.ticket()))
+        assertEquals(0, checkAll())
+    }
+
+    @Test fun aLargeVaultIsCheckedInPartsWhileItIsUsed() {
+        created(*Array(VaultEngine.CHECK_STEP + 5) { "Item $it" })
+        val ticket = engine.ticket()
+        assertNull(engine.check(ticket)) // More to do, so other work gets its turn.
+        val last = db.items.keys.last()
+        engine.entries(ticket).filter { it.id != last }.forEach { engine.delete(ticket, it.id) }
+        db.items[last] = db.items.getValue(last).let { StoredItem(it.id, it.revision, ByteArray(300)) }
+        assertEquals(1, engine.check(ticket)) // The damaged one, not those deleted meanwhile.
+        engine.lock()
+        expect(VaultError.LOCKED) { engine.check(ticket) }
     }
 
     @Test fun swappedAndRolledBackRowsAreRejected() {
@@ -459,7 +475,7 @@ class VaultTest {
             db.failAfter = -1
             relock()
             assertEquals(listOf("A", "B"), engine.titles())
-            assertEquals(0, engine.check(engine.ticket()))
+            assertEquals(0, checkAll())
         }
     }
 

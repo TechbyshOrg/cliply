@@ -299,7 +299,8 @@ class VaultApi {
     );
   }
 
-  Future<int> check() async => (await _call<int>('check'))!;
+  /// Checks a few more items. Null while some are left, then how many are damaged.
+  Future<int?> check() => _call<int>('check');
   Future<void> deleteDamaged() => _call('deleteDamaged');
 
   /// The values that may be shown at once.

@@ -24,6 +24,9 @@ class VaultEngine(
         /** Rows that exist but can't be read. */
         var damaged: Set<String> = emptySet()
 
+        /** What [check] still has to read, or null before it began. */
+        var unchecked: ArrayDeque<String>? = null
+
         /** The index was unreadable. Without it, a missing or older row can't be noticed. */
         var rebuilt = false
         var settings = VaultSettings()
@@ -422,13 +425,19 @@ class VaultEngine(
     /** True until the next change writes a new index. */
     fun wasRebuilt(ticket: Long): Boolean = open(ticket) { session.rebuilt }
 
-    /** Tries every item. Reading is the only way to find damage inside a row. */
-    fun check(ticket: Long): Int = open(ticket) {
-        val bad = session.entries.keys.filter { id ->
-            ensure(ticket)
-            read(id)?.wipe() == null
-        }
+    /**
+     * Tries every item, because reading is the only way to find damage inside a row. Each call does
+     * a small part, so that whatever the person does meanwhile never waits for a large vault.
+     * Returns null while there is more to do, then how many are damaged.
+     */
+    fun check(ticket: Long): Int? = open(ticket) {
+        val left = session.unchecked ?: ArrayDeque(session.entries.keys).also { session.unchecked = it }
+        val bad = List(minOf(CHECK_STEP, left.size)) { left.removeFirst() }
+            // Deleted since the check began.
+            .filter { it in session.entries && read(it)?.wipe() == null }
         session.damaged += bad
+        if (left.isNotEmpty()) return null
+        session.unchecked = null
         session.damaged.size
     }
 
@@ -890,6 +899,9 @@ class VaultEngine(
 
     companion object {
         const val MAX_ITEMS = 5_000
+
+        /** Items one [check] reads: a few hundredths of a second. */
+        const val CHECK_STEP = 100
         const val MAX_TOTAL_BYTES = 16L * 1024 * 1024
         const val FREE_ATTEMPTS = 5
         const val PASSWORD_PERIOD_MS = 14L * 24 * 60 * 60 * 1000
