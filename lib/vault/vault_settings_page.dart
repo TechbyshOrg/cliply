@@ -149,7 +149,7 @@ class VaultSettingsPage extends StatelessWidget {
             subtitle: Text(
               settings.clear == 0
                   ? 'Never'
-                  : 'After ${_span(settings.clear)}, or when you come back to '
+                  : '${_span(settings.clear)}, or when you come back to '
                         'Cliply',
             ),
             onTap: () => _chooseClear(context),

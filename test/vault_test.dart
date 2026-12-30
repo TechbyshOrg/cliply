@@ -579,6 +579,24 @@ void main() {
       expect(find.textContaining('Not cleared'), findsOneWidget);
     });
 
+    testWidgets('settings say when a copy is cleared, or that it never is', (
+      tester,
+    ) async {
+      final app = await start(tester, open: true);
+      await app.tapTooltip('Vault settings');
+      expect(
+        find.text('After 30 seconds, or when you come back to Cliply'),
+        findsOneWidget,
+      );
+      await app.tap('Clear copied secrets');
+      expect(find.textContaining('isn’t guaranteed'), findsOneWidget);
+      await app.tap('Never');
+      await app.enter(0, master);
+      await app.tap('Change');
+      expect(find.text('Never'), findsOneWidget);
+      expect(find.textContaining('when you come back'), findsNothing);
+    });
+
     testWidgets('a draft that can’t be removed is not said to be discarded', (
       tester,
     ) async {
